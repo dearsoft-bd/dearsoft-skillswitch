@@ -1,0 +1,16 @@
+{
+  "productName": "DearSoft SkillSwitch",
+  "version": "0.1.0",
+  "identifier": "com.dearsoft.skillswitch",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [{ "title": "DearSoft SkillSwitch", "width": 1100, "height": 760 }],
+    "trayIcon": "icons/tray.png",
+    "security": { "csp": null }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "name": "dearsoft-skillswitch",
+  "productName": "DearSoft SkillSwitch",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
+  "author": "DearSoft <support@dearsoft.com.bd>",
+  "license": "Apache-2.0",
+  "homepage": "https://ai.dearsoft.bd/",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "icon": "python3 make-icon.py",
+    "build:linux": "npm run icon && electron-builder --linux",
+    "build:win": "npm run icon && electron-builder --win",
+    "build:all": "npm run icon && electron-builder --win --linux",
+    "pack": "env -u ELECTRON_RUN_AS_NODE electron . --smoke-test"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.dearsoft.skillswitch",
+    "productName": "DearSoft SkillSwitch",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "engine/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "build/icon.png",
+      "synopsis": "Keep DearSoft skills first in every AI tool",
+      "description": "DearSoft SkillSwitch keeps the zero-token skills engine first in VS Code, Claude, Codex, Gemini, Copilot, OpenCode and Hermes, with backups and automatic repair."
+    },
+    "deb": {
+      "maintainer": "DearSoft <support@dearsoft.com.bd>",
+      "vendor": "DearSoft",
+      "category": "Utility",
+      "priority": "optional",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "DearSoft-SkillSwitch-Portable-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "shortcutName": "DearSoft SkillSwitch",
+      "artifactName": "DearSoft-SkillSwitch-Setup-${version}-${arch}.${ext}"
+    }
+  }
+}

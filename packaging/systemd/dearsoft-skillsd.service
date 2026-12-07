@@ -1,0 +1,14 @@
+[Unit]
+Description=DearSoft Skills Engine Daemon (dearsoft-skillsd)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/dearsoft-skillsd
+Restart=always
+RestartSec=3
+Environment=DEARSOFT_SKILLSWITCH_HOST=127.0.0.1
+Environment=DEARSOFT_SKILLSWITCH_PORT=8765
+
+[Install]
+WantedBy=default.target

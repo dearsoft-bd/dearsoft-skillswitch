@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dearsoft-skillsd"
+version = "0.1.0"
+description = "Always-on background daemon for the DearSoft Zero-Token Skills Engine."
+readme = "README.md"
+authors = [{ name = "DearSoft", email = "founder@dearsoft.com.bd" }]
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Optional integrations; the daemon degrades gracefully without them.
+keyring = ["keyring>=24.0"]
+crypto = ["cryptography>=42.0"]
+watch = ["watchdog>=4.0"]
+
+[project.scripts]
+dearsoft-skillsd = "dearsoft_skillsd.app:main"
+dearsoft-skills-mcp = "dearsoft_skillsd.mcp_shim:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dearsoft_skillsd*"]

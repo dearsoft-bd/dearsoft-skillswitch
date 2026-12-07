@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';"
+    />
+    <title>DearSoft SkillSwitch</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="assets/icon.png" alt="" class="brand-icon" />
+        <div>
+          <h1>DearSoft SkillSwitch</h1>
+          <p>Zero-token skills first, in every AI tool</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <label class="switch" title="Ask before any AI app spends paid tokens">
+          <input type="checkbox" id="tokenGate" />
+          <span class="track"><span class="thumb"></span></span>
+          <span class="switch-label">Token gate</span>
+        </label>
+        <label class="switch" title="Pull skills from GitHub every 30 minutes and sync them to every AI app">
+          <input type="checkbox" id="autoUpdate" />
+          <span class="track"><span class="thumb"></span></span>
+          <span class="switch-label">Auto-update</span>
+        </label>
+        <label class="switch" title="Repair drift automatically every 5 seconds">
+          <input type="checkbox" id="autoHeal" />
+          <span class="track"><span class="thumb"></span></span>
+          <span class="switch-label">Auto-heal</span>
+        </label>
+        <button id="enforceAll" class="primary">Enforce all</button>
+      </div>
+    </header>
+
+    <section class="engine-bar" id="engineBar">
+      <div class="engine-item">
+        <span class="engine-key">Skills engine</span>
+        <span class="dot grey" id="engineDot"></span>
+        <span class="engine-val" id="engineCommand">checking…</span>
+        <span class="engine-count" id="engineCount"></span>
+      </div>
+      <div class="engine-item">
+        <span class="engine-key">Skills library</span>
+        <span class="engine-val" id="skillsDir">—</span>
+      </div>
+      <button class="ghost small" id="syncNow">Update from GitHub</button>
+      <button class="ghost small" id="openSkills">Open folder</button>
+      <button class="small" id="connectEngine">Connect engine</button>
+    </section>
+
+    <section class="summary" id="summary"></section>
+
+    <section class="permissions hidden" id="permissions">
+      <h2>Token permission requests</h2>
+      <div id="permissionList"></div>
+    </section>
+
+    <main class="content">
+      <section class="apps" id="apps"></section>
+      <aside class="activity">
+        <h2>Activity</h2>
+        <ul id="activityList"><li class="empty">No activity yet.</li></ul>
+      </aside>
+    </main>
+
+    <section class="github">
+      <div class="section-head">
+        <h2>GitHub &amp; skill import</h2>
+        <span>Sign in to GitHub, then import any skill from a URL into the engine.</span>
+      </div>
+      <div class="github-card">
+        <div class="gh-status" id="ghStatus">Checking GitHub…</div>
+        <div class="gh-actions">
+          <input id="ghToken" type="password" placeholder="GitHub token (optional if gh CLI is signed in)" />
+          <button id="ghConnect" class="primary">Connect GitHub</button>
+          <button id="ghDisconnect" class="ghost">Disconnect</button>
+          <button id="ghOpen" class="ghost" data-url="https://github.com/dearsoft-bd">Open GitHub</button>
+        </div>
+        <div class="import-row">
+          <input id="importUrl" type="text" spellcheck="false"
+            placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md" />
+          <button id="importSkill" class="primary">Import skill</button>
+        </div>
+        <div class="import-result" id="importResult"></div>
+      </div>
+    </section>
+
+    <section class="providers">
+      <div class="section-head">
+        <h2>Providers</h2>
+        <span>Check that NVIDIA NIM, OpenRouter and Antigravity CLI answer from this machine.</span>
+      </div>
+      <div id="providerList" class="provider-list"></div>
+      <div class="danger">
+        <div>
+          <strong>Danger zone</strong>
+          <p>Restore every AI config from backup, or remove SkillSwitch from this computer.</p>
+        </div>
+        <div class="danger-actions">
+          <button id="restoreAll">Restore all configs</button>
+          <button id="uninstall" class="danger-btn">Uninstall SkillSwitch</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div class="footer-left">
+        <span id="platform"></span>
+        <span id="version"></span>
+      </div>
+      <div class="credit">
+        <img src="assets/founder.png" alt="Founder" class="founder" />
+        <div class="credit-text">
+          <strong>Khandaker Readul Islam</strong>
+          <span>Founder · DearSoft</span>
+          <span class="credit-links">
+            <a href="#" data-url="https://dearsoft.com.bd">dearsoft.com.bd</a>
+            <span>·</span>
+            <a href="#" data-url="https://github.com/dearsoft-bd">GitHub — thanks</a>
+          </span>
+        </div>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>
