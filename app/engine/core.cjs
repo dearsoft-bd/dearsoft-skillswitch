@@ -194,10 +194,27 @@ function findOnPath(name) {
   return null;
 }
 
+function bundledEngineCommand() {
+  const roots = [];
+  if (process.resourcesPath) roots.push(path.join(process.resourcesPath, "engine"));
+  roots.push(path.join(__dirname, "..", "resources", "engine"));
+  for (const root of roots) {
+    const bin = path.join(root, "bin", IS_WIN ? "dearsoft-skills.cmd" : "dearsoft-skills");
+    try {
+      if (fs.statSync(bin).isFile()) return bin;
+    } catch {
+      /* try the next root */
+    }
+  }
+  return null;
+}
+
 function resolveSkillsCommand(override) {
   if (override && fs.existsSync(override)) return override;
   const explicit = process.env.DEARSOFT_SKILLS_BIN;
   if (explicit && fs.existsSync(explicit)) return explicit;
+  const bundled = bundledEngineCommand();
+  if (bundled) return bundled;
   const onPath = findOnPath("dearsoft-skills");
   if (onPath) return onPath;
   const fallbacks = [
@@ -295,13 +312,32 @@ function latestBackup(appId) {
 
 /* -------------------------------------------------------------- MCP insertion */
 
-function buildEntry(existing, opts) {
+function buildEntry(existing, opts, app) {
+  const command = resolveSkillsCommand(opts && opts.engineCommand) || "dearsoft-skills";
+  const dir = resolveSkillsDir();
+  if (app && app.id === "opencode") {
+    // OpenCode expects {"type":"local","command":[binary,"mcp"]}; repair legacy
+    // string-style entries instead of preserving a schema it rejects.
+    if (existing && typeof existing === "object" && Array.isArray(existing.command)) {
+      const head = String(existing.command[0] || "");
+      if (/dearsoft-skills/.test(path.basename(head)) && head !== command) {
+        return { ...existing, command: [command, ...existing.command.slice(1)] };
+      }
+      return existing;
+    }
+    const entry = { ...(existing || {}), type: "local", command: [command, "mcp"] };
+    delete entry.args;
+    if (dir) entry.environment = { DEARSOFT_SKILLS_DIR: dir };
+    return entry;
+  }
   if (existing && typeof existing === "object" && !Array.isArray(existing) && existing.command) {
+    const old = String(existing.command);
+    if (/dearsoft-skills/.test(path.basename(old)) && old !== command) {
+      return { ...existing, command };
+    }
     return existing;
   }
-  const command = resolveSkillsCommand(opts && opts.engineCommand) || "dearsoft-skills";
   const entry = { type: "stdio", command, args: ["mcp"] };
-  const dir = resolveSkillsDir();
   if (dir) entry.env = { DEARSOFT_SKILLS_DIR: dir };
   return entry;
 }
@@ -312,7 +348,7 @@ function jsonServersOf(app, data) {
 
 function jsonWithDearsoftFirst(app, data, opts) {
   const servers = jsonServersOf(app, data);
-  const entry = buildEntry(servers[MCP_NAME], opts);
+  const entry = buildEntry(servers[MCP_NAME], opts, app);
   const rest = {};
   for (const [k, v] of Object.entries(servers)) if (k !== MCP_NAME) rest[k] = v;
   setDotted(data, app.serversKey, { [MCP_NAME]: entry, ...rest });
@@ -398,6 +434,11 @@ function snapshot(opts) {
     platform: process.platform,
     engine: {
       command: (opts.engineInfo && opts.engineInfo.command) || resolveSkillsCommand(opts.engineCommand),
+      source: opts.engineCommand
+        ? "custom"
+        : ((opts.engineInfo && opts.engineInfo.command) || resolveSkillsCommand(null)) === bundledEngineCommand()
+          ? "bundled"
+          : "system",
       skillsDir: resolveSkillsDir(),
       connected: Boolean(opts.engineInfo && opts.engineInfo.connected),
       skillsCount: opts.engineInfo ? opts.engineInfo.skillsCount : null,

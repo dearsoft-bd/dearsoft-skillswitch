@@ -1,0 +1,35 @@
+{
+  "version": "1.0.0",
+  "profiles": [
+    {
+      "id": "dearsoft-admin",
+      "name": "DearSoft Founder Admin",
+      "role": "admin",
+      "api_key": "YOUR_ADMIN_SECRET_KEY",
+      "password_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "allowed_categories": ["*"],
+      "user_identity": "Khandaker Readul Islam <founder@dearsoft.com.bd>",
+      "description": "Master admin profile with full access to all 54 skills"
+    },
+    {
+      "id": "google-cloud-profile",
+      "name": "Google Cloud & Gemini Developer",
+      "role": "developer",
+      "api_key": "YOUR_GOOGLE_SECRET_KEY",
+      "password_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "allowed_categories": ["Code & CI/CD Review", "CUDF & GPU Engineering", "Artifact & Skill Builders", "Desktop & OS Control"],
+      "user_identity": "Google Skills Verified / Agent Platform",
+      "description": "Tied to Google Cloud, Gemini CLI, and GitHub dev workflows"
+    },
+    {
+      "id": "dearsoft-ecommerce",
+      "name": "DearSoft E-commerce & SaaS",
+      "role": "store_assistant",
+      "api_key": "YOUR_ECOM_SECRET_KEY",
+      "password_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "allowed_categories": ["SEO & Growth", "Product Management", "Productivity & Memory", "General Agent Tools"],
+      "user_identity": "DearSoft Storefront / OpenCart / Panel",
+      "description": "Tied to OpenCart, SEO, product roadmaps, and content generation"
+    }
+  ]
+}

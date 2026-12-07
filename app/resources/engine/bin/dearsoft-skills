@@ -1,0 +1,12 @@
+#!/bin/sh
+# DearSoft skills engine launcher (bundled). Requires python3 (Ubuntu/Debian
+# always ships it). Falls back to the system command if python3 is missing.
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if command -v python3 >/dev/null 2>&1; then
+  PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m hub.cli "$@"
+fi
+if command -v dearpsoft-skills >/dev/null 2>&1; then
+  exec dearpsoft-skills "$@"
+fi
+echo "dearsoft-skills: python3 not found" >&2
+exit 127

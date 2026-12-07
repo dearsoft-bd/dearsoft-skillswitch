@@ -215,8 +215,9 @@ function render(snapshot) {
   els.engineCommand.textContent = shortPath(eng.command, snapshot.platform) || "not found";
   els.engineCommand.style.color = eng.connected ? "" : "var(--red)";
   els.engineDot.className = `dot ${eng.connected ? "guarded" : "red"}`;
+  const sourceLabel = eng.source === "bundled" ? "Bundled engine" : eng.source === "custom" ? "Custom engine" : eng.source === "system" ? "System engine" : "";
   els.engineCount.textContent = eng.connected
-    ? `${Number(eng.skillsCount).toLocaleString()} skills`
+    ? `${Number(eng.skillsCount).toLocaleString()} skills${sourceLabel ? ` · ${sourceLabel}` : ""}`
     : eng.error
       ? `(${eng.error})`
       : "";

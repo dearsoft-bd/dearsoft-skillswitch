@@ -12,6 +12,7 @@ const { createEngine, APPS } = require("./engine/core.cjs");
 
 const ICON = path.join(__dirname, "renderer", "assets", "icon.png");
 const isSmokeTest = process.argv.includes("--smoke-test");
+const isEnforceAll = process.argv.includes("--enforce-all");
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const backupRoot = () => path.join(app.getPath("userData"), "backups");
 
@@ -316,6 +317,10 @@ function permissionSnapshot() {
 
 function startEngine() {
   const settings = loadSettings();
+  if (settings.engineCommand && !fs.existsSync(settings.engineCommand)) {
+    delete settings.engineCommand;
+    saveSettings(settings);
+  }
   engine = createEngine({
     backupRoot: backupRoot(),
     autoHeal: settings.autoHeal !== false,
@@ -507,6 +512,12 @@ if (!app.requestSingleInstanceLock()) {
     startEngine();
     startTokenGate();
     registerIpc();
+    if (isEnforceAll) {
+      const results = engine.enforce(null);
+      console.log(JSON.stringify(results, null, 2));
+      app.exit(results.every((r) => r.ok || r.detail === "not_installed") ? 0 : 1);
+      return;
+    }
     if (isSmokeTest) {
       const snap = { ...engine.snapshot(), activity, permissions: permissionSnapshot(), github: githubSnapshot() };
       console.log(JSON.stringify(snap, null, 2));
