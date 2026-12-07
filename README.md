@@ -100,3 +100,8 @@ npm install
 npm run build:linux   # .deb + AppImage
 npm run build:win     # NSIS setup + portable (cross-builds with wine)
 ```
+
+## License
+
+Apache License 2.0 — see [LICENSE](./LICENSE). Copyright 2026 DearSoft
+(Dhaka, Bangladesh). Attribution notices are in [NOTICE](./NOTICE).
