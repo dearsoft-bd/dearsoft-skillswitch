@@ -476,7 +476,7 @@ function enforceApp(app, opts) {
       const next = jsonWithDearsoftFirst(app, data, opts);
       writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n");
     }
-    if (app.extra === "prompt") writeAutoSkillPrompt(app);
+    if (app.extra === "prompt") ensureAutoSkillPrompt(app);
     const status = statusFor(app, opts);
     const ok = status.state === "guarded";
     if (!ok && backup) restoreBackup(app, backup);
@@ -498,15 +498,66 @@ Follow this 3-step loop on every task:
 4. Auto-Test & Upsert: after a new reusable task, call \`upsert_skill\` to smoke-test and sync across all agents.
 `;
 
-function writeAutoSkillPrompt(app) {
-  if (!app.profilesDir) return;
+const PROMPT_NAME = "dearsoft-auto-skill-loop.instructions.md";
+const COPILOT_PROMPT = join(HOME, ".copilot", "instructions", PROMPT_NAME);
+const DEARSOFT_PROMPT_MARK = "DearSoft Auto-Skill-Loop";
+
+/**
+ * One rule, one file. Copilot keeps its customizations in
+ * ~/.copilot/instructions/. A second copy of the same name in VS Code's
+ * User/prompts folder makes Copilot's migration fail on every launch
+ * ("... a customization already exists ..."), so any copy we created there is
+ * retired to a .bak file and the canonical copy lives in Copilot's store.
+ */
+function ensureAutoSkillPrompt(app) {
+  const result = { fixed: [], blockers: [] };
+  if (!app || !app.profilesDir) return result;
   const userDir = path.dirname(app.profilesDir);
-  const prompt = join(userDir, "prompts", "dearsoft-auto-skill-loop.instructions.md");
-  // Never create a second copy: VS Code/Copilot may already hold this rule at
-  // ~/.copilot/instructions/. Two files with one name break its migration.
-  const copilotCopy = join(HOME, ".copilot", "instructions", "dearsoft-auto-skill-loop.instructions.md");
-  if (fs.existsSync(prompt) || fs.existsSync(copilotCopy)) return;
-  writeFileAtomic(prompt, AUTO_SKILL_PROMPT);
+  const targets = [join(userDir, "prompts", PROMPT_NAME)];
+  try {
+    for (const entry of fs.readdirSync(app.profilesDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) targets.push(join(app.profilesDir, entry.name, "prompts", PROMPT_NAME));
+    }
+  } catch {
+    /* no profiles yet */
+  }
+
+  const canonicalMissing =
+    !fs.existsSync(COPILOT_PROMPT) ||
+    !String(fs.readFileSync(COPILOT_PROMPT, "utf8")).includes(DEARSOFT_PROMPT_MARK);
+  if (canonicalMissing) {
+    try {
+      fs.mkdirSync(path.dirname(COPILOT_PROMPT), { recursive: true });
+      writeFileAtomic(COPILOT_PROMPT, AUTO_SKILL_PROMPT);
+      result.fixed.push("wrote the auto-skill-loop rule to ~/.copilot/instructions");
+    } catch (error) {
+      result.blockers.push(`could not write ~/.copilot/instructions: ${error.message}`);
+      return result;
+    }
+  }
+
+  for (const file of targets) {
+    if (!fs.existsSync(file)) continue;
+    let body = "";
+    try {
+      body = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    if (!body.includes(DEARSOFT_PROMPT_MARK)) {
+      result.blockers.push(
+        `${file} is your own customization and shares a name with the DearSoft rule; rename it so Copilot can migrate`,
+      );
+      continue;
+    }
+    try {
+      fs.renameSync(file, `${file}.retired.bak`);
+      result.fixed.push(`retired the duplicate VS Code prompt copy (${path.basename(path.dirname(path.dirname(file)))})`);
+    } catch (error) {
+      result.blockers.push(`could not retire ${file}: ${error.message}`);
+    }
+  }
+  return result;
 }
 
 function restoreBackup(app, dir) {
@@ -681,4 +732,4 @@ function engineEnv(extra) {
   return { ...process.env, DEARSOFT_SKILLS_DIR: dir, ...(extra || {}) };
 }
 
-module.exports = { createEngine, APPS, resolveSkillsCommand, resolveSkillsDir, engineEnv };
+module.exports = { createEngine, APPS, resolveSkillsCommand, resolveSkillsDir, engineEnv, ensureAutoSkillPrompt };
