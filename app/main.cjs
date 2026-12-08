@@ -4,6 +4,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Not
 const { createPermissionBroker } = require("./engine/permissions.cjs");
 const { PROVIDERS, testProvider } = require("./engine/providers.cjs");
 const { updateSkillsFromGithub, DEFAULT_REPO } = require("./engine/github-update.cjs");
+const { importSkill } = require("./engine/skill-import.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
@@ -91,58 +92,6 @@ function githubSnapshot() {
       last: (loadSettings().githubUpdate || null),
     },
   };
-}
-
-function normalizeSkillUrl(input) {
-  let url;
-  try {
-    url = new URL(String(input || "").trim());
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:") return null;
-  const host = url.hostname;
-  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return null;
-  if (host === "github.com" && url.pathname.includes("/blob/")) {
-    const parts = url.pathname.split("/").filter(Boolean);
-    const [owner, repo, , branch, ...rest] = parts;
-    if (!owner || !repo || !branch || !rest.length) return null;
-    return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest.join("/")}`;
-  }
-  if (host === "raw.githubusercontent.com" || /\.md$/i.test(url.pathname)) return url.toString();
-  return null;
-}
-
-async function importSkillFromUrl(input) {
-  const raw = normalizeSkillUrl(input);
-  if (!raw) return { ok: false, detail: "Use a GitHub blob URL or a raw .md skill URL" };
-  let text;
-  try {
-    const res = await fetch(raw, { headers: { "User-Agent": "DearSoft-SkillSwitch" } });
-    if (!res.ok) return { ok: false, detail: `download failed (HTTP ${res.status})` };
-    text = await res.text();
-  } catch (error) {
-    return { ok: false, detail: error.code || error.message };
-  }
-  if (text.length > 512 * 1024) return { ok: false, detail: "skill file too large (max 512 KB)" };
-  if (!/^---\s*[\s\S]*?name:\s*\S+[\s\S]*?description:\s*\S+/m.test(text.slice(0, 4000))) {
-    return { ok: false, detail: "not a skill file (missing name/description frontmatter)" };
-  }
-  const command = resolveCliForImport();
-  if (!command) return { ok: false, detail: "skills engine not connected" };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skillswitch-import-"));
-  const file = path.join(dir, "SKILL.md");
-  try {
-    fs.writeFileSync(file, text);
-    const res = spawnSync(command, ["ingest", file], { timeout: 180000, encoding: "utf8", windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
-    const output = `${res.stdout || ""}${res.stderr || ""}`.trim();
-    const ok = !res.error && res.status === 0;
-    pushEvent({ type: "skill_import", ok, detail: ok ? "skill imported" : "import failed", at: new Date().toISOString() });
-    if (engine) engine.probe();
-    return { ok, detail: output.split("\n").filter(Boolean).slice(0, 4).join(" | ") || (ok ? "imported" : "failed") };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 function resolveCliForImport() {
@@ -439,7 +388,19 @@ function registerIpc() {
     pushEvent({ type: "github", ok: true, detail: "disconnected", at: new Date().toISOString() });
     return { ok: true };
   });
-  ipcMain.handle("ss:importSkill", (_e, url) => importSkillFromUrl(url));
+  ipcMain.handle("ss:importSkill", async (_e, url) => {
+    const settings = loadSettings();
+    const token = decryptKey(settings.github && settings.github.tokenEnc ? settings.github.tokenEnc : null);
+    const result = await importSkill({
+      input: url,
+      cli: resolveCliForImport(),
+      token,
+      onProgress: (detail) => pushEvent({ type: "skill_import", ok: null, detail, at: new Date().toISOString() }),
+    });
+    pushEvent({ type: "skill_import", ok: result.ok, detail: result.detail, at: new Date().toISOString() });
+    if (result.ok && engine) engine.probe();
+    return result;
+  });
   ipcMain.handle("ss:openUrl", (_e, url) => {
     try {
       const parsed = new URL(String(url));
