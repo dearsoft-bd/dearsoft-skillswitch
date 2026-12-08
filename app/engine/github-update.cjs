@@ -12,16 +12,16 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { engineEnv, resolveSkillsDir } = require("./core.cjs");
 
 const DEFAULT_REPO = "dearsoft-bd/dearsoft-skills-private";
 
-function hasGh() {
-  const res = spawnSync("gh", ["auth", "status"], { timeout: 10000, encoding: "utf8", windowsHide: true });
-  return res.status === 0;
+async function hasGh() {
+  const res = await run("gh", ["auth", "status"]);
+  return res.ok;
 }
 
 function runToFile(command, args, target, env) {
@@ -104,7 +104,7 @@ async function updateSkillsFromGithub({ repo = DEFAULT_REPO, ref = "main", token
   let sourceDir = null;
   try {
     progress("Checking GitHub…");
-    if (hasGh()) {
+    if (await hasGh()) {
       progress("Downloading from GitHub…");
       const res = await runToFile("gh", ["api", `repos/${repo}/tarball/${ref}`], tarball);
       if (!res.ok || !fs.existsSync(tarball) || fs.statSync(tarball).size === 0) {
@@ -160,7 +160,7 @@ async function updateSkillsFromGithub({ repo = DEFAULT_REPO, ref = "main", token
     if (!sync.ok) return { ok: false, detail: `sync failed: ${(sync.stderr || sync.error || "").slice(0, 300)}` };
     return { ok: true, detail: `${count} skills updated from ${repo}`, repo, at: new Date().toISOString() };
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    await fs.promises.rm(work, { recursive: true, force: true }).catch(() => {});
   }
 }
 

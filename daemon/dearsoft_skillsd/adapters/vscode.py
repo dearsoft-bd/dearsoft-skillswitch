@@ -1,7 +1,10 @@
 """VS Code adapter: enforces ``dearsoft-skills`` first in mcp.json (user + profiles).
 
 Config: ``~/.config/Code/User/mcp.json`` with ``{"servers": {...}}``.
-Global rule: ``~/.config/Code/User/prompts/dearsoft-auto-skill-loop.instructions.md``.
+
+Copilot keeps customizations in ``~/.copilot/instructions`` and fails to
+migrate when a same-named copy exists in VS Code's prompts folder, so this
+adapter never writes that file: it retires any copy the engine wrote earlier.
 """
 
 from __future__ import annotations
@@ -13,25 +16,33 @@ from typing import List
 from .base import BaseAdapter, DetectResult
 from ._jsonutil import dearsoft_first, has_dearsoft_first, read_json, write_json
 
-AUTO_SKILL_LOOP = """---
-description: DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
-applyTo: '**'
----
-Follow this 3-step loop on every task:
-1. Zero-Token Local Skills First: call `dearsoft-skills` `resolve_task`. If `mode == "local_skill"`, follow the matched skill and run bundled scripts directly.
-2. Provider Help Only When Needed: `provider_with_skills` → pass matched skills as compact context; `provider_needed` → use active provider.
-3. Auto-Test & Upsert: after a new reusable task, call `upsert_skill` to smoke-test and sync across all agents.
-"""
-
-
 class VSCodeAdapter(BaseAdapter):
     app = "vscode"
 
     def config_paths(self) -> List[Path]:
         return [Path.home() / ".config" / "Code" / "User" / "mcp.json"]
 
-    def _prompt_path(self) -> Path:
-        return Path.home() / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md"
+    def _retire_duplicate_prompt(self) -> None:
+        prompt = Path.home() / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md"
+        if not prompt.is_file():
+            return
+        try:
+            body = prompt.read_text(encoding="utf-8")
+        except OSError:
+            return
+        if "DearSoft Auto-Skill-Loop" not in body:
+            return  # user-authored rule with the same name: never touch it
+        canonical = Path.home() / ".copilot" / "instructions" / "dearsoft-auto-skill-loop.instructions.md"
+        if not canonical.exists() and canonical.parent.parent.is_dir():
+            canonical.parent.mkdir(parents=True, exist_ok=True)
+            prompt.replace(canonical)
+            return
+        target = prompt.with_name(prompt.name + ".retired.bak")
+        index = 1
+        while target.exists():
+            target = prompt.with_name(f"{prompt.name}.retired-{index}.bak")
+            index += 1
+        prompt.replace(target)
 
     def detect(self) -> DetectResult:
         p = self.config_paths()[0]
@@ -51,11 +62,8 @@ class VSCodeAdapter(BaseAdapter):
         servers = data.get("servers", {})
         data["servers"] = dearsoft_first(servers)
         write_json(p, data)
-        # global auto-skill-loop rule
-        prompt = self._prompt_path()
-        if not prompt.exists():
-            prompt.parent.mkdir(parents=True, exist_ok=True)
-            prompt.write_text(AUTO_SKILL_LOOP)
+        # never recreate the rule Copilot migrates; retire our old copy if present
+        self._retire_duplicate_prompt()
         return True
 
     def verify(self) -> bool:

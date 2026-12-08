@@ -32,6 +32,10 @@ def main() -> None:
     p_list.add_argument("--profile", "-p", help="Filter by authorized profile")
     p_list.add_argument("--json", action="store_true", help="Output as JSON")
 
+    # status — fast probe for launchers/guards (no skill parsing)
+    p_status = subparsers.add_parser("status", help="Report the skills folder and count without parsing skills")
+    p_status.add_argument("--json", action="store_true", help="Output as JSON")
+
     # get
     p_get = subparsers.add_parser("get", help="Get prompt or details for a skill")
     p_get.add_argument("skill_name", help="Name of the skill")
@@ -146,6 +150,23 @@ def main() -> None:
                     print(f"\n📁 [{curr_cat}]")
                 print(f"  • {s.name:<28} - {s.description[:60]}...")
             print("\nRun 'dearsoft-skills get <name>' to view full instructions or prompt.")
+
+    elif args.subcommand == "status":
+        from .core import get_default_skills_dirs
+
+        skills_dir = get_default_skills_dirs()[0]
+        count = 0
+        if skills_dir.is_dir():
+            count = sum(
+                1
+                for entry in skills_dir.iterdir()
+                if entry.is_dir() and (entry / "SKILL.md").is_file()
+            )
+        payload = {"skills_dir": str(skills_dir), "count": count}
+        if getattr(args, "json", False):
+            print(json.dumps(payload))
+        else:
+            print(f"DearSoft Skills Hub: {count} skills in {skills_dir}")
 
     elif args.subcommand == "profiles":
         auth = AuthManager()

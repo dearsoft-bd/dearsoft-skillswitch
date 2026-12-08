@@ -273,12 +273,12 @@ function permissionSnapshot() {
   };
 }
 
-function runDetect() {
+async function runDetect() {
   if (!engine) return { ok: false, detail: "engine not started" };
   const command = engine.snapshot().engine.command;
   if (!command) return { ok: false, detail: "skills engine not connected" };
   const settings = loadSettings();
-  const result = detectOnce({
+  const result = await detectOnce({
     cli: command,
     roots: defaultRoots(settings.detectFolders || []),
     stateFile: detectStateFile(),
@@ -432,7 +432,7 @@ function registerIpc() {
   ipcMain.handle("ss:autoDetect", (_e, on) => {
     saveSettings({ ...loadSettings(), autoDetect: Boolean(on) });
     startAutoDetect();
-    if (on) setTimeout(() => runDetect(), 500);
+    if (on) setTimeout(() => { runDetect().catch(() => {}); }, 500);
     return true;
   });
   ipcMain.handle("ss:detectNow", () => runDetect());
@@ -447,7 +447,7 @@ function registerIpc() {
     settings.detectFolders = folders;
     saveSettings(settings);
     startAutoDetect();
-    const result = runDetect();
+    const result = await runDetect();
     return { ...result, folders };
   });
   ipcMain.handle("ss:selfCheck", () => runSelfCheck());

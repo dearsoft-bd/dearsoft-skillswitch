@@ -6,6 +6,7 @@ Protects skill execution and retrieval behind authenticated profile logins and A
 
 from __future__ import annotations
 import json
+import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Optional
@@ -13,9 +14,33 @@ from .core import SkillsHub
 from .auth import AuthManager, AccountProfile
 
 
+# Built on first use. Importing this module must stay free of skill scanning:
+# every CLI/MCP start imports it, and scanning ~2,000 SKILL.md files at import
+# time added several seconds to each process start.
+_hub: Optional[SkillsHub] = None
+_auth: Optional[AuthManager] = None
+_init_lock = threading.Lock()
+
+
+def _get_hub() -> SkillsHub:
+    global _hub
+    if _hub is None:
+        with _init_lock:
+            if _hub is None:
+                _hub = SkillsHub()
+    return _hub
+
+
+def _get_auth() -> AuthManager:
+    global _auth
+    if _auth is None:
+        with _init_lock:
+            if _auth is None:
+                _auth = AuthManager()
+    return _auth
+
+
 class SkillsAPIHandler(BaseHTTPRequestHandler):
-    hub: SkillsHub = SkillsHub()
-    auth: AuthManager = AuthManager()
 
     def _send_json(self, status: int, data: dict | list, profile: Optional[AccountProfile] = None) -> None:
         payload = json.dumps(data, indent=2).encode("utf-8")
@@ -41,7 +66,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
     def _get_auth_profile(self, query: dict) -> Optional[AccountProfile]:
         auth_header = self.headers.get("Authorization") or self.headers.get("X-API-Key")
         api_key_param = query.get("api_key", query.get("token", [None]))[0]
-        return self.auth.authenticate_request(auth_header=auth_header, api_key_param=api_key_param)
+        return _get_auth().authenticate_request(auth_header=auth_header, api_key_param=api_key_param)
 
     def do_GET(self) -> None:
         parsed_url = urllib.parse.urlparse(self.path)
@@ -54,7 +79,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "service": "DearSoft Skills API Hub",
                 "version": "1.0.0",
-                "total_skills": len(self.hub.list_skills()),
+                "total_skills": len(_get_hub().list_skills()),
                 "auth_required": True,
                 "login_url": "/api/auth/login"
             })
@@ -62,7 +87,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/profiles":
             self._send_json(200, {
-                "profiles": self.auth.list_profiles(),
+                "profiles": _get_auth().list_profiles(),
                 "notice": "Authenticate via POST /api/auth/login or send Authorization: Bearer <API_KEY>"
             })
             return
@@ -82,7 +107,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/categories":
-            categories = self.hub.categories()
+            categories = _get_hub().categories()
             # Filter categories by profile permissions
             allowed_cats = [c for c in categories if profile.can_access_category(c)]
             self._send_json(200, {"categories": allowed_cats, "profile": profile.to_safe_dict()}, profile=profile)
@@ -92,9 +117,9 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
             cat = query.get("category", [None])[0]
             search_q = query.get("q", [None])[0]
             if search_q:
-                skills = self.hub.search(search_q)
+                skills = _get_hub().search(search_q)
             else:
-                skills = self.hub.list_skills(category=cat)
+                skills = _get_hub().list_skills(category=cat)
 
             # Filter skills by profile access
             accessible_skills = [
@@ -121,7 +146,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/skills/"):
             parts = path.split("/")[3:]
             skill_name = parts[0]
-            skill = self.hub.get_skill(skill_name)
+            skill = _get_hub().get_skill(skill_name)
             if not skill:
                 self._send_json(404, {"error": f"Skill '{skill_name}' not found."})
                 return
@@ -169,7 +194,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/login":
             username = req_data.get("username", req_data.get("profile", req_data.get("id", "")))
             password = req_data.get("password", req_data.get("api_key", ""))
-            session = self.auth.login(username, password)
+            session = _get_auth().login(username, password)
             if not session:
                 self._send_json(401, {"error": "Invalid credentials or API key."})
                 return
@@ -198,7 +223,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
             denied_skills = []
 
             for name in skill_names:
-                sk = self.hub.get_skill(name)
+                sk = _get_hub().get_skill(name)
                 if sk:
                     if profile.can_access_category(sk.category):
                         prompts.append(sk.to_system_prompt(target_llm=target_llm))
@@ -228,7 +253,7 @@ class SkillsAPIHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/skills/") and path.endswith("/render"):
             parts = path.split("/")[3:]
             skill_name = parts[0]
-            skill = self.hub.get_skill(skill_name)
+            skill = _get_hub().get_skill(skill_name)
             if not skill:
                 self._send_json(404, {"error": f"Skill '{skill_name}' not found."})
                 return

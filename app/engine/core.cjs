@@ -551,7 +551,13 @@ function ensureAutoSkillPrompt(app) {
       continue;
     }
     try {
-      fs.renameSync(file, `${file}.retired.bak`);
+      let target = `${file}.retired.bak`;
+      let index = 1;
+      while (fs.existsSync(target)) {
+        target = `${file}.retired-${index}.bak`;
+        index += 1;
+      }
+      fs.renameSync(file, target);
       result.fixed.push(`retired the duplicate VS Code prompt copy (${path.basename(path.dirname(path.dirname(file)))})`);
     } catch (error) {
       result.blockers.push(`could not retire ${file}: ${error.message}`);
@@ -602,7 +608,31 @@ function probeEngine(command) {
     info.error = "engine_not_found";
     return info;
   }
-  const res = require("node:child_process").spawnSync(command, ["list", "--json"], {
+  const { spawnSync } = require("node:child_process");
+
+  // Fast path: `status --json` counts folders without parsing every skill, so
+  // startup does not wait seconds for a full catalog. Older engines do not have
+  // the subcommand and fall through to the list probe below.
+  const fast = spawnSync(command, ["status", "--json"], {
+    timeout: 15000,
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (!fast.error && fast.status === 0) {
+    try {
+      const status = JSON.parse(fast.stdout);
+      if (status && typeof status.count === "number") {
+        info.skillsCount = status.count;
+        info.connected = true;
+        return info;
+      }
+    } catch {
+      /* not this engine version; use the full probe */
+    }
+  }
+
+  const res = spawnSync(command, ["list", "--json"], {
     timeout: 30000,
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,

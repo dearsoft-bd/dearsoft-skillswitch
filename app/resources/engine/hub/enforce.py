@@ -79,6 +79,45 @@ def _write_if_changed(path: Path, content: str, *, dry_run: bool) -> bool:
     return True
 
 
+PROMPT_NAME = "dearsoft-auto-skill-loop.instructions.md"
+PROMPT_MARK = "DearSoft Auto-Skill-Loop"
+
+
+def _unique_backup(path: Path) -> Path:
+    candidate = path.with_name(path.name + ".retired.bak")
+    index = 1
+    while candidate.exists():
+        candidate = path.with_name(f"{path.name}.retired-{index}.bak")
+        index += 1
+    return candidate
+
+
+def _retire_duplicate_prompt(path: Path, canonical: Path, *, dry_run: bool) -> str | None:
+    """Keep exactly one auto-skill-loop rule, in Copilot's canonical store.
+
+    Copilot migrates VS Code prompt files into ~/.copilot/instructions and fails
+    ("a customization already exists") when both copies share a name. Any copy
+    this engine wrote earlier is therefore adopted or renamed, never recreated.
+    Returns "moved", "retired", or None when nothing was touched.
+    """
+    if not path.is_file():
+        return None
+    try:
+        body = path.read_text(encoding="utf-8")
+    except Exception:
+        return None
+    if PROMPT_MARK not in body:
+        return None  # a user-authored file with the same name: leave it alone
+    if dry_run:
+        return "retired"
+    if not canonical.exists() and canonical.parent.parent.is_dir():
+        canonical.parent.mkdir(parents=True, exist_ok=True)
+        path.replace(canonical)
+        return "moved"
+    path.replace(_unique_backup(path))
+    return "retired"
+
+
 def _ensure_json_entry(
     path: Path,
     root_key: str,
@@ -157,13 +196,14 @@ def _enforce_vscode(home: Path, cli: str, skills_dir: str, report: EnforceReport
     else:
         report.ok.append(str(mcp_path))
 
-    # Global VS Code Copilot instructions
-    inst_path = code_user / "prompts" / "dearsoft-auto-skill-loop.instructions.md"
-    inst_content = "---\napplyTo: \"**\"\n---\n\n" + INSTRUCTIONS_BODY
-    if _write_if_changed(inst_path, inst_content, dry_run=dry_run):
-        report.updated.append(str(inst_path))
-    else:
-        report.ok.append(str(inst_path))
+    # Copilot keeps customizations in ~/.copilot/instructions. A same-named copy
+    # in VS Code's prompts folder makes its migration fail at every launch, so
+    # retire (or adopt) anything we wrote there earlier instead of recreating it.
+    vscode_prompt = code_user / "prompts" / PROMPT_NAME
+    canonical_prompt = home / ".copilot" / "instructions" / PROMPT_NAME
+    action = _retire_duplicate_prompt(vscode_prompt, canonical_prompt, dry_run=dry_run)
+    if action:
+        report.updated.append(f"{vscode_prompt} ({action})")
 
     # Clean corrupted python.analysis.include in settings.json if present
     settings_path = code_user / "settings.json"

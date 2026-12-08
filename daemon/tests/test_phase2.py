@@ -39,8 +39,40 @@ def test_vscode_enforce_inserts_first(tmp_path, monkeypatch):
     servers = read_json(mcp)["servers"]
     assert next(iter(servers)) == "dearsoft-skills"
     assert "other" in servers  # preserved
-    # global rule written
-    assert (home / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md").exists()
+    # the rule is never recreated in VS Code's prompts folder
+    assert not (home / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md").exists()
+
+
+def test_vscode_retires_duplicate_copilot_rule(tmp_path, monkeypatch):
+    home = _isolate_home(tmp_path, monkeypatch)
+    mcp = home / ".config" / "Code" / "User" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text('{"servers": {"other": {"command": "x"}}}')
+    dup = home / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md"
+    dup.parent.mkdir(parents=True)
+    dup.write_text('---\napplyTo: "**"\n---\n# DearSoft Auto-Skill-Loop (duplicate)\n')
+    canonical = home / ".copilot" / "instructions" / "dearsoft-auto-skill-loop.instructions.md"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_text("# DearSoft Auto-Skill-Loop (canonical)\n")
+
+    assert VSCodeAdapter().run()["ok"] is True
+    assert not dup.exists()
+    assert dup.with_name(dup.name + ".retired.bak").exists()
+    assert canonical.read_text().endswith("(canonical)\n")
+
+
+def test_vscode_leaves_user_prompt_alone(tmp_path, monkeypatch):
+    home = _isolate_home(tmp_path, monkeypatch)
+    mcp = home / ".config" / "Code" / "User" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text('{"servers": {}}')
+    mine = home / ".config" / "Code" / "User" / "prompts" / "dearsoft-auto-skill-loop.instructions.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("# my own rules, not DearSoft\n")
+
+    assert VSCodeAdapter().run()["ok"] is True
+    assert mine.exists()
+    assert mine.read_text() == "# my own rules, not DearSoft\n"
 
 
 def test_codex_enforce_and_verify(tmp_path, monkeypatch):

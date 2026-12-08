@@ -12,11 +12,26 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
 const { resolveSkillsDir, engineEnv } = require("./core.cjs");
 
 const MAX_DEPTH = 4;
 const MAX_ENTRIES = 800;
+/**
+ * Run the engine without blocking the Electron main thread. Auto-detect can
+ * import many files; spawnSync here used to freeze the window for minutes.
+ */
+function runCli(cli, args, env, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(
+      cli,
+      args,
+      { timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env, windowsHide: true },
+      (error, stdout, stderr) => resolve({ ok: !error, out: `${stdout || ""}${stderr || ""}` }),
+    );
+  });
+}
+
 const SKIP_DIRS = new Set([
   "node_modules", ".git", ".svn", ".hg", ".venv", "venv", "env", "dist", "build",
   "out", "target", "__pycache__", "site-packages", ".cache", ".npm", ".local",
@@ -127,7 +142,7 @@ function signature(file) {
  * One detection pass. Imports only files that are new or changed since the
  * last pass, then syncs the skills library to every configured AI app.
  */
-function detectOnce({ cli, roots, stateFile, onProgress }) {
+async function detectOnce({ cli, roots, stateFile, onProgress }) {
   const skillsDir = resolveSkillsDir() || path.join(os.homedir(), ".agents", "skills");
   const originals = (roots && roots.length ? roots : defaultRoots()).filter((r) => {
     try {
@@ -150,15 +165,8 @@ function detectOnce({ cli, roots, stateFile, onProgress }) {
       continue;
     }
     if (onProgress) onProgress(`importing ${path.basename(item.dir)}…`);
-    const res = spawnSync(cli, ["ingest", "-d", skillsDir, item.file], {
-      timeout: 120000,
-      encoding: "utf8",
-      windowsHide: true,
-      maxBuffer: 16 * 1024 * 1024,
-      env,
-    });
-    const out = `${res.stdout || ""}${res.stderr || ""}`;
-    if (!res.error && res.status === 0) {
+    const res = await runCli(cli, ["ingest", "-d", skillsDir, item.file], env, 120000);
+    if (res.ok) {
       imported += 1;
       state.seen[item.file] = sig;
     } else {
@@ -174,7 +182,7 @@ function detectOnce({ cli, roots, stateFile, onProgress }) {
   saveState(stateFile, state);
 
   if (imported > 0) {
-    spawnSync(cli, ["sync", "--target", "all"], { timeout: 300000, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, env });
+    await runCli(cli, ["sync", "--target", "all"], env, 300000);
   }
 
   const detail = imported
@@ -202,11 +210,11 @@ function defaultRoots(extra) {
 function startAutoDetect({ cli, folders, stateFile, intervalMs = 60000, onResult, onProgress }) {
   let running = false;
   let stopped = false;
-  const pass = () => {
+  const pass = async () => {
     if (running || stopped) return;
     running = true;
     try {
-      const res = detectOnce({ cli, roots: defaultRoots(folders), stateFile, onProgress });
+      const res = await detectOnce({ cli, roots: defaultRoots(folders), stateFile, onProgress });
       if (onResult) onResult(res);
     } catch (error) {
       if (onResult) onResult({ ok: false, detail: String((error && error.message) || error) });
@@ -214,9 +222,14 @@ function startAutoDetect({ cli, folders, stateFile, intervalMs = 60000, onResult
       running = false;
     }
   };
-  const timer = setInterval(pass, intervalMs);
+  const timer = setInterval(() => {
+    pass();
+  }, intervalMs);
   if (timer.unref) timer.unref();
-  setTimeout(pass, 20000);
+  const first = setTimeout(() => {
+    pass();
+  }, 20000);
+  if (first.unref) first.unref();
   return {
     pass,
     stop() {
