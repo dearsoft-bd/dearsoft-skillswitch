@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveSkillsDir, ensureAutoSkillPrompt } = require("./core.cjs");
+const { resolveSkillsDir, ensureAutoSkillPrompt, APPS } = require("./core.cjs");
 
 function selfCheck({ engine, settings, detectStateFile }) {
   if (!engine) return { ok: false, fixed: 0, blockers: [{ id: "engine", detail: "engine not started" }], detail: "engine not started" };
@@ -67,8 +67,7 @@ function selfCheck({ engine, settings, detectStateFile }) {
   }
 
   // 5. The auto-skill-loop rule must exist once, in Copilot's store only.
-  const vscode = snap.apps.find((a) => a.id === "vscode");
-  const promptFix = ensureAutoSkillPrompt(vscode);
+  const promptFix = ensureAutoSkillPrompt(APPS.find((a) => a.id === "vscode"));
   fixed.push(...promptFix.fixed);
   for (const detail of promptFix.blockers) blockers.push({ id: "copilot_prompt", detail });
 
