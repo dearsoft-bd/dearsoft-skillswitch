@@ -228,14 +228,15 @@ function resolveSkillsCommand(override) {
 
 function resolveSkillsDir() {
   const explicit = process.env.DEARSOFT_SKILLS_DIR;
-  if (explicit && fs.existsSync(explicit)) return explicit;
+  if (explicit) return explicit;
   const fallbacks = [
     join(HOME, "projects", "dearsoft-skills-private", "skills"),
     join(HOME, ".dearsoft", "skills"),
     join(HOME, "dearsoft-skills", "skills"),
   ];
   for (const f of fallbacks) if (fs.existsSync(f)) return f;
-  return null;
+  // Fresh machine: the engine creates this folder on first write.
+  return join(HOME, ".agents", "skills");
 }
 
 /* --------------------------------------------------------------- config files */

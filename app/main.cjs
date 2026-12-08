@@ -469,7 +469,10 @@ function registerIpc() {
     });
     if (picks.canceled || !picks.filePaths.length) return { ok: false, canceled: true };
     const res = engine.connect(picks.filePaths[0]);
-    if (res.ok) saveSettings({ ...loadSettings(), engineCommand: picks.filePaths[0] });
+    if (res.ok) {
+      saveSettings({ ...loadSettings(), engineCommand: picks.filePaths[0] });
+      startAutoDetect();
+    }
     refreshTrayMenu();
     return res;
   });
@@ -590,7 +593,9 @@ function registerIpc() {
   });
 }
 
-if (!app.requestSingleInstanceLock()) {
+const headlessRun = isSmokeTest || isEnforceAll || process.argv.includes("--self-check");
+
+if (!headlessRun && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", showWindow);
@@ -602,6 +607,12 @@ if (!app.requestSingleInstanceLock()) {
       const results = engine.enforce(null);
       console.log(JSON.stringify(results, null, 2));
       app.exit(results.every((r) => r.ok || r.detail === "not_installed") ? 0 : 1);
+      return;
+    }
+    if (process.argv.includes("--self-check")) {
+      const result = runSelfCheck();
+      console.log(JSON.stringify(result, null, 2));
+      app.exit(result.ok ? 0 : 2);
       return;
     }
     if (isSmokeTest) {
