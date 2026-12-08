@@ -501,7 +501,10 @@ function writeAutoSkillPrompt(app) {
   if (!app.profilesDir) return;
   const userDir = path.dirname(app.profilesDir);
   const prompt = join(userDir, "prompts", "dearsoft-auto-skill-loop.instructions.md");
-  if (fs.existsSync(prompt)) return;
+  // Never create a second copy: VS Code/Copilot may already hold this rule at
+  // ~/.copilot/instructions/. Two files with one name break its migration.
+  const copilotCopy = join(HOME, ".copilot", "instructions", "dearsoft-auto-skill-loop.instructions.md");
+  if (fs.existsSync(prompt) || fs.existsSync(copilotCopy)) return;
   writeFileAtomic(prompt, AUTO_SKILL_PROMPT);
 }
 
