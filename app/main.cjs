@@ -2,9 +2,12 @@
 
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Notification, safeStorage } = require("electron");
 const { createPermissionBroker } = require("./engine/permissions.cjs");
+const { engineEnv } = require("./engine/core.cjs");
 const { PROVIDERS, testProvider } = require("./engine/providers.cjs");
 const { updateSkillsFromGithub, DEFAULT_REPO } = require("./engine/github-update.cjs");
-const { importSkill } = require("./engine/skill-import.cjs");
+const { importSkill, importFolder } = require("./engine/skill-import.cjs");
+const { detectOnce, defaultRoots, startAutoDetect: startDetectLoop } = require("./engine/auto-detect.cjs");
+const { selfCheck } = require("./engine/self-heal.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
@@ -25,13 +28,19 @@ let timer = null;
 let updateTimer = null;
 let broker = null;
 let updatingSkills = false;
+let detector = null;
+let selfTimer = null;
+let lastDetect = null;
+let lastSelfCheck = null;
 const activity = [];
+
+const detectStateFile = () => path.join(app.getPath("userData"), "auto-detect.json");
 
 function loadSettings() {
   try {
     return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
   } catch {
-    return { autoHeal: true, autoUpdate: true, engineCommand: null, tokenGate: true };
+    return { autoHeal: true, autoUpdate: true, autoDetect: true, engineCommand: null, tokenGate: true };
   }
 }
 
@@ -264,6 +273,70 @@ function permissionSnapshot() {
   };
 }
 
+function runDetect() {
+  if (!engine) return { ok: false, detail: "engine not started" };
+  const command = engine.snapshot().engine.command;
+  if (!command) return { ok: false, detail: "skills engine not connected" };
+  const settings = loadSettings();
+  const result = detectOnce({
+    cli: command,
+    roots: defaultRoots(settings.detectFolders || []),
+    stateFile: detectStateFile(),
+    onProgress: (detail) => pushEvent({ type: "auto_detect", ok: null, detail, at: new Date().toISOString() }),
+  });
+  lastDetect = { ...result, at: new Date().toISOString() };
+  pushEvent({ type: "auto_detect", ok: result.ok !== false, detail: result.detail, at: lastDetect.at });
+  if (result.imported && engine) engine.probe();
+  return result;
+}
+
+function startAutoDetect() {
+  if (detector) detector.stop();
+  detector = null;
+  const settings = loadSettings();
+  if (settings.autoDetect === false) return;
+  const command = engine && engine.snapshot().engine.command;
+  detector = startDetectLoop({
+    cli: command,
+    folders: settings.detectFolders || [],
+    stateFile: detectStateFile(),
+    intervalMs: 60000,
+    onResult: (result) => {
+      lastDetect = { ...result, at: new Date().toISOString() };
+      if (result.imported) {
+        pushEvent({ type: "auto_detect", ok: true, detail: result.detail, at: lastDetect.at });
+        if (engine) engine.probe();
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("ss:detect", lastDetect);
+    },
+  });
+}
+
+function runSelfCheck() {
+  const result = selfCheck({ engine, settings: loadSettings(), detectStateFile: detectStateFile() });
+  lastSelfCheck = result;
+  pushEvent({ type: "self_check", ok: result.ok, detail: result.detail, at: result.at });
+  return result;
+}
+
+function startSelfCheck() {
+  if (selfTimer) clearInterval(selfTimer);
+  selfTimer = setInterval(() => {
+    try {
+      runSelfCheck();
+    } catch {
+      /* never let the timer die */
+    }
+  }, 10 * 60 * 1000);
+  setTimeout(() => {
+    try {
+      runSelfCheck();
+    } catch {
+      /* best-effort */
+    }
+  }, 40000);
+}
+
 function startEngine() {
   const settings = loadSettings();
   if (settings.engineCommand && !fs.existsSync(settings.engineCommand)) {
@@ -299,10 +372,29 @@ function startEngine() {
       });
     }, 15000);
   }
+  startAutoDetect();
+  startSelfCheck();
+}
+
+function fullSnapshot() {
+  const settings = loadSettings();
+  return {
+    ...engine.snapshot(),
+    activity,
+    permissions: permissionSnapshot(),
+    github: githubSnapshot(),
+    autoDetect: {
+      on: settings.autoDetect !== false,
+      folders: settings.detectFolders || [],
+      roots: defaultRoots(settings.detectFolders || []),
+      last: lastDetect,
+    },
+    selfCheck: lastSelfCheck,
+  };
 }
 
 function registerIpc() {
-  ipcMain.handle("ss:snapshot", () => ({ ...engine.snapshot(), activity, permissions: permissionSnapshot(), github: githubSnapshot() }));
+  ipcMain.handle("ss:snapshot", () => fullSnapshot());
   ipcMain.handle("ss:setTokenGate", (_e, on) => {
     saveSettings({ ...loadSettings(), tokenGate: Boolean(on) });
     if (!broker) startTokenGate();
@@ -337,6 +429,28 @@ function registerIpc() {
     shell.openPath(dir);
     return true;
   });
+  ipcMain.handle("ss:autoDetect", (_e, on) => {
+    saveSettings({ ...loadSettings(), autoDetect: Boolean(on) });
+    startAutoDetect();
+    if (on) setTimeout(() => runDetect(), 500);
+    return true;
+  });
+  ipcMain.handle("ss:detectNow", () => runDetect());
+  ipcMain.handle("ss:addDetectFolder", async () => {
+    const picks = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: "Add a folder to watch for skills",
+      properties: ["openDirectory"],
+    });
+    if (picks.canceled || !picks.filePaths.length) return { canceled: true };
+    const settings = loadSettings();
+    const folders = Array.from(new Set([...(settings.detectFolders || []), picks.filePaths[0]]));
+    settings.detectFolders = folders;
+    saveSettings(settings);
+    startAutoDetect();
+    const result = runDetect();
+    return { ...result, folders };
+  });
+  ipcMain.handle("ss:selfCheck", () => runSelfCheck());
   ipcMain.handle("ss:autoUpdate", (_e, on) => {
     engine.autoUpdate(on);
     saveSettings({ ...loadSettings(), autoUpdate: Boolean(on) });
@@ -397,6 +511,17 @@ function registerIpc() {
       token,
       onProgress: (detail) => pushEvent({ type: "skill_import", ok: null, detail, at: new Date().toISOString() }),
     });
+    pushEvent({ type: "skill_import", ok: result.ok, detail: result.detail, at: new Date().toISOString() });
+    if (result.ok && engine) engine.probe();
+    return result;
+  });
+  ipcMain.handle("ss:importFolder", async () => {
+    const picks = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: "Choose a folder containing skills",
+      properties: ["openDirectory"],
+    });
+    if (picks.canceled || !picks.filePaths.length) return { ok: false, canceled: true };
+    const result = importFolder({ folder: picks.filePaths[0], cli: resolveCliForImport() });
     pushEvent({ type: "skill_import", ok: result.ok, detail: result.detail, at: new Date().toISOString() });
     if (result.ok && engine) engine.probe();
     return result;
@@ -480,12 +605,12 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     if (isSmokeTest) {
-      const snap = { ...engine.snapshot(), activity, permissions: permissionSnapshot(), github: githubSnapshot() };
+      const snap = fullSnapshot();
       console.log(JSON.stringify(snap, null, 2));
       app.exit(snap.apps.length ? 0 : 1);
       return;
     }
-    createWindow();
+    if (!process.argv.includes("--hidden")) createWindow();
     createTray();
     app.on("activate", showWindow);
   });
@@ -498,5 +623,7 @@ app.on("before-quit", () => {
   quitting = true;
   if (timer) clearInterval(timer);
   if (updateTimer) clearInterval(updateTimer);
+  if (selfTimer) clearInterval(selfTimer);
+  if (detector) detector.stop();
   if (broker) broker.stop();
 });

@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { engineEnv, resolveSkillsDir } = require("./core.cjs");
 
 const FRONTMATTER = /^---\s*[\s\S]*?name:\s*\S+[\s\S]*?description:\s*\S+/m;
 
@@ -81,7 +82,15 @@ async function importSkill({ input, cli, token, onProgress }) {
   const file = path.join(dir, "SKILL.md");
   try {
     fs.writeFileSync(file, got.text);
-    const res = spawnSync(cli, ["ingest", file], { timeout: 180000, encoding: "utf8", windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
+    const dirPath = resolveSkillsDir() || path.join(os.homedir(), ".agents", "skills");
+    fs.mkdirSync(dirPath, { recursive: true });
+    const res = spawnSync(cli, ["ingest", "-d", dirPath, file], {
+      timeout: 180000,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 32 * 1024 * 1024,
+      env: engineEnv(),
+    });
     const output = `${res.stdout || ""}${res.stderr || ""}`.trim();
     const ok = !res.error && res.status === 0 && !/REJECTED/.test(output);
     return {
@@ -93,4 +102,34 @@ async function importSkill({ input, cli, token, onProgress }) {
   }
 }
 
-module.exports = { importSkill, resolveTarget };
+function importFolder({ folder, cli }) {
+  if (!cli) return { ok: false, detail: "skills engine not connected" };
+  const dir = String(folder || "");
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { ok: false, detail: "folder not found" };
+  const skillsDir = resolveSkillsDir() || path.join(os.homedir(), ".agents", "skills");
+  fs.mkdirSync(skillsDir, { recursive: true });
+  const env = engineEnv();
+
+  // a single skill folder, a "skills/" root, or a directory of skill folders
+  const single = path.join(dir, "SKILL.md");
+  if (fs.existsSync(single)) {
+    const res = spawnSync(cli, ["ingest", "-d", skillsDir, single], { timeout: 180000, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, env });
+    const out = `${res.stdout || ""}${res.stderr || ""}`.trim();
+    return { ok: !res.error && res.status === 0, detail: out.split("\n").filter(Boolean).slice(0, 3).join(" | ") };
+  }
+  const roots = [path.join(dir, "skills"), dir];
+  const root = roots.find((r) => {
+    try {
+      return fs.readdirSync(r, { withFileTypes: true }).some((e) => e.isDirectory() && fs.existsSync(path.join(r, e.name, "SKILL.md")));
+    } catch {
+      return false;
+    }
+  });
+  if (!root) return { ok: false, detail: "no SKILL.md files found in that folder" };
+  const res = spawnSync(cli, ["batch-ingest", "-d", skillsDir, root], { timeout: 300000, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env });
+  const out = `${res.stdout || ""}${res.stderr || ""}`.trim();
+  const summary = out.split("\n").filter((l) => /Summary:|ADDED|UPDATED/.test(l)).slice(-2).join(" | ");
+  return { ok: !res.error && res.status === 0, detail: summary || out.slice(0, 200) || "imported" };
+}
+
+module.exports = { importSkill, importFolder, resolveTarget };

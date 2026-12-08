@@ -13,6 +13,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
+const { engineEnv, resolveSkillsDir } = require("./core.cjs");
 
 const DEFAULT_REPO = "dearsoft-bd/dearsoft-skills-private";
 
@@ -127,14 +130,30 @@ async function updateSkillsFromGithub({ repo = DEFAULT_REPO, ref = "main", token
       if (!res.ok) return { ok: false, detail: `clone failed: ${res.stderr || res.error}` };
       sourceDir = cloneDir;
     } else {
-      return { ok: false, detail: "GitHub is not connected (sign in with gh or paste a token)" };
+      // Publicly readable repository: download the tarball anonymously, so a
+      // fresh machine can update skills without any GitHub login.
+      progress("Downloading from GitHub (public)…");
+      const res = await fetch(`https://codeload.github.com/${repo}/tar.gz/${ref}`, {
+        headers: { "User-Agent": "DearSoft-SkillSwitch" },
+      });
+      if (!res.ok) {
+        return { ok: false, detail: `GitHub is not connected and the repository is not public (HTTP ${res.status})` };
+      }
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tarball));
+      const extractDir = path.join(work, "src");
+      fs.mkdirSync(extractDir, { recursive: true });
+      const untar = await run("tar", ["-xzf", tarball, "-C", extractDir]);
+      if (!untar.ok) return { ok: false, detail: `extract failed: ${untar.stderr || untar.error}` };
+      sourceDir = extractDir;
     }
 
     const skillsRoot = findSkillsRoot(sourceDir);
     if (!skillsRoot) return { ok: false, detail: "no skills folder found in the repository" };
     const count = fs.readdirSync(skillsRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).length;
     progress(`Importing ${count} skills…`);
-    const ingest = await run(cli, ["batch-ingest", skillsRoot]);
+    const skillsDir = resolveSkillsDir() || path.join(os.homedir(), ".agents", "skills");
+    fs.mkdirSync(skillsDir, { recursive: true });
+    const ingest = await run(cli, ["batch-ingest", "-d", skillsDir, skillsRoot], { env: engineEnv() });
     if (!ingest.ok) return { ok: false, detail: `ingest failed: ${(ingest.stderr || ingest.error || "").slice(0, 300)}` };
     progress("Syncing to AI apps…");
     const sync = await run(cli, ["sync", "--target", "all"]);

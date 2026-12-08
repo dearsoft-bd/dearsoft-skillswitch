@@ -674,4 +674,10 @@ function createEngine({ backupRoot, autoHeal = false, autoUpdate = false, engine
   return engine;
 }
 
-module.exports = { createEngine, APPS, resolveSkillsCommand, resolveSkillsDir };
+function engineEnv(extra) {
+  const dir = resolveSkillsDir() || join(HOME, ".agents", "skills");
+  fs.mkdirSync(dir, { recursive: true });
+  return { ...process.env, DEARSOFT_SKILLS_DIR: dir, ...(extra || {}) };
+}
+
+module.exports = { createEngine, APPS, resolveSkillsCommand, resolveSkillsDir, engineEnv };

@@ -21,6 +21,13 @@ const els = {
   ghOpen: document.getElementById("ghOpen"),
   importUrl: document.getElementById("importUrl"),
   importSkill: document.getElementById("importSkill"),
+  importFolder: document.getElementById("importFolder"),
+  autoDetect: document.getElementById("autoDetect"),
+  detectResult: document.getElementById("detectResult"),
+  detectRoots: document.getElementById("detectRoots"),
+  scanNow: document.getElementById("scanNow"),
+  addDetectFolder: document.getElementById("addDetectFolder"),
+  selfCheck: document.getElementById("selfCheck"),
   importResult: document.getElementById("importResult"),
   restoreAll: document.getElementById("restoreAll"),
   uninstall: document.getElementById("uninstall"),
@@ -113,6 +120,8 @@ function renderActivity(activity) {
         : ev.type === "github" ? `GitHub ${ev.detail}`
         : ev.type === "skill_import" ? (ev.ok ? "Skill imported from URL" : "Skill import failed")
         : ev.type === "github_update" ? (ev.ok === null ? `GitHub: ${ev.detail}` : ev.ok ? `GitHub update: ${ev.detail}` : `GitHub update failed: ${ev.detail}`)
+        : ev.type === "auto_detect" ? `Auto-detect: ${ev.detail}`
+        : ev.type === "self_check" ? `Self-check: ${ev.detail}`
         : ev.type === "auto_heal_toggle" ? `Auto-heal ${ev.detail}`
         : `${ev.type} ${ev.app || ""}`;
       return `<li class="${ok ? "ok" : "bad"}"><span class="t">${esc(time)}</span><span class="msg">${esc(verb)}</span></li>`;
@@ -226,6 +235,19 @@ function render(snapshot) {
   els.autoHeal.checked = Boolean(snapshot.autoHeal);
   els.autoUpdate.checked = Boolean(snapshot.autoUpdate);
   els.tokenGate.checked = Boolean(snapshot.permissions && snapshot.permissions.enabled);
+  const detect = snapshot.autoDetect || {};
+  els.autoDetect.checked = detect.on !== false;
+  if (Array.isArray(detect.roots) && detect.roots.length) {
+    els.detectRoots.textContent = `Watches ${detect.roots.map((r) => shortPath(r, snapshot.platform)).join(", ")}`;
+  }
+  if (detect.last && detect.last.detail) {
+    els.detectResult.textContent = detect.last.detail;
+    els.detectResult.className = `detect-result ${detect.last.ok === false ? "bad" : ""}`;
+  }
+  if (snapshot.selfCheck && snapshot.selfCheck.detail) {
+    els.selfCheck.title = snapshot.selfCheck.detail;
+    els.selfCheck.classList.toggle("ok", Boolean(snapshot.selfCheck.ok));
+  }
   renderPermissions(snapshot.permissions);
   els.platform.textContent = `${snapshot.platform} · ${navigator.userAgent.includes("Windows") ? "Windows 11 build" : "Ubuntu build"}`;
 }
@@ -318,6 +340,53 @@ els.enforceAll.addEventListener("click", async () => {
   }
 });
 
+els.autoDetect.addEventListener("change", async () => {
+  await window.skillSwitch.setAutoDetect(els.autoDetect.checked);
+  els.detectResult.textContent = els.autoDetect.checked ? "watching for new skills" : "auto-detect off";
+  els.detectResult.className = "detect-result";
+});
+
+els.scanNow.addEventListener("click", async () => {
+  els.scanNow.disabled = true;
+  els.detectResult.textContent = "scanning…";
+  try {
+    const res = await window.skillSwitch.detectNow();
+    els.detectResult.textContent = res.detail || "done";
+    els.detectResult.className = `detect-result ${res.ok === false ? "bad" : ""}`;
+    await refresh();
+  } finally {
+    els.scanNow.disabled = false;
+  }
+});
+
+els.addDetectFolder.addEventListener("click", async () => {
+  els.addDetectFolder.disabled = true;
+  try {
+    const res = await window.skillSwitch.addDetectFolder();
+    if (res && !res.canceled) {
+      els.detectResult.textContent = res.detail || "folder added";
+      els.detectResult.className = `detect-result ${res.ok === false ? "bad" : ""}`;
+      await refresh();
+    }
+  } finally {
+    els.addDetectFolder.disabled = false;
+  }
+});
+
+els.selfCheck.addEventListener("click", async () => {
+  els.selfCheck.disabled = true;
+  els.detectResult.textContent = "checking for blockers…";
+  try {
+    const res = await window.skillSwitch.selfCheck();
+    els.detectResult.textContent = res.detail || "done";
+    els.detectResult.className = `detect-result ${res.ok === false ? "bad" : ""}`;
+    els.selfCheck.title = res.detail || "";
+    await refresh();
+  } finally {
+    els.selfCheck.disabled = false;
+  }
+});
+
 els.autoHeal.addEventListener("change", async () => {
   const snapshot = await window.skillSwitch.setAutoHeal(els.autoHeal.checked);
   render(snapshot);
@@ -398,6 +467,20 @@ els.ghDisconnect.addEventListener("click", async () => {
 });
 
 els.ghOpen.addEventListener("click", () => window.skillSwitch.openUrl("https://github.com/dearsoft-bd"));
+
+els.importFolder.addEventListener("click", async () => {
+  els.importFolder.disabled = true;
+  try {
+    const res = await window.skillSwitch.importFolder();
+    if (res && !res.canceled) {
+      els.importResult.textContent = res.ok ? `Imported. ${res.detail}` : `Failed: ${res.detail}`;
+      els.importResult.className = `import-result ${res.ok ? "ok" : "bad"}`;
+      if (res.ok) await refresh();
+    }
+  } finally {
+    els.importFolder.disabled = false;
+  }
+});
 
 els.importSkill.addEventListener("click", async () => {
   const url = els.importUrl.value.trim();

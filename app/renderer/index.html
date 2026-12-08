@@ -54,6 +54,19 @@
       <button class="small" id="connectEngine">Connect engine</button>
     </section>
 
+    <section class="detect-bar" id="detectBar">
+      <label class="switch" title="Watch Downloads, Desktop, Documents and your folders; import any new skill automatically">
+        <input type="checkbox" id="autoDetect" />
+        <span class="track"><span class="thumb"></span></span>
+        <span class="switch-label">Auto-detect</span>
+      </label>
+      <span class="detect-text" id="detectRoots">Watches Downloads, Desktop, Documents</span>
+      <span class="detect-result" id="detectResult"></span>
+      <button class="ghost small" id="scanNow">Scan now</button>
+      <button class="ghost small" id="addDetectFolder">Add folder…</button>
+      <button class="small" id="selfCheck">Self-check</button>
+    </section>
+
     <section class="summary" id="summary"></section>
 
     <section class="permissions hidden" id="permissions">
@@ -86,6 +99,7 @@
           <input id="importUrl" type="text" spellcheck="false"
             placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md" />
           <button id="importSkill" class="primary">Import skill</button>
+          <button id="importFolder" class="ghost">Import folder…</button>
         </div>
         <div class="import-result" id="importResult"></div>
       </div>
