@@ -29,6 +29,11 @@
           <span class="track"><span class="thumb"></span></span>
           <span class="switch-label">Auto-update</span>
         </label>
+        <label class="switch" title="Start SkillSwitch automatically when the PC turns on / logs in">
+          <input type="checkbox" id="autoStart" />
+          <span class="track"><span class="thumb"></span></span>
+          <span class="switch-label">Auto-run</span>
+        </label>
         <label class="switch" title="Repair drift automatically every 5 seconds">
           <input type="checkbox" id="autoHeal" />
           <span class="track"><span class="thumb"></span></span>
@@ -89,9 +94,11 @@
       </div>
       <div class="github-card">
         <div class="gh-status" id="ghStatus">Checking GitHub…</div>
+        <div class="gh-guide" id="ghGuide"></div>
         <div class="gh-actions">
-          <input id="ghToken" type="password" placeholder="GitHub token (optional if gh CLI is signed in)" />
+          <input id="ghToken" type="password" placeholder="GitHub personal access token (optional if gh CLI is signed in)" />
           <button id="ghConnect" class="primary">Connect GitHub</button>
+          <button id="ghDetectCli" class="ghost">Detect CLI login</button>
           <button id="ghDisconnect" class="ghost">Disconnect</button>
           <button id="ghOpen" class="ghost" data-url="https://github.com/dearsoft-bd">Open GitHub</button>
         </div>

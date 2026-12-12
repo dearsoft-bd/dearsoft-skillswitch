@@ -303,6 +303,71 @@ button.small { padding: 5px 12px; font-size: 12px; }
 
 .gh-source { margin-top: 6px; font-size: 12px; color: #6f80a8; }
 .gh-source a { color: #8fb3ff; text-decoration: none; }
+.gh-guide {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(76, 125, 255, 0.28);
+  background: rgba(8, 13, 28, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gh-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #cbd6f5;
+}
+.gh-guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gh-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.gh-cmd-label {
+  color: var(--muted);
+  min-width: 110px;
+}
+.gh-cmd-code {
+  flex: 1;
+  min-width: 220px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #0b1224;
+  border: 1px solid var(--border);
+  color: #a7f3d0;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  user-select: all;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.gh-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.gh-badge.ok {
+  color: #86efac;
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.08);
+}
+.gh-badge.warn {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.08);
+}
 
 .detect-bar {
   display: flex;

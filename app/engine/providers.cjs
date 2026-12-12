@@ -1,6 +1,7 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
+const { resolveCommand } = require("./core.cjs");
 
 const PROVIDERS = [
   {
@@ -91,7 +92,7 @@ async function testHttp(provider, apiKey, timeoutMs = 15000) {
 }
 
 function testCli(provider) {
-  const command = findByPath(provider.commands);
+  const command = resolveCommand(provider.commands) || findByPath(provider.commands);
   if (!command) return { ok: false, reachable: false, error: "not_installed" };
   const started = Date.now();
   const res = spawnSync(command, ["--version"], { timeout: 15000, encoding: "utf8", windowsHide: true });

@@ -58,6 +58,9 @@ class EnforceReport:
 
 
 def _skills_dir() -> Path:
+    data_skills = Path.home() / "data" / "skills"
+    if data_skills.is_dir() and any((p / "SKILL.md").is_file() for p in data_skills.iterdir() if p.is_dir()):
+        return data_skills
     private = Path.home() / "projects" / "dearsoft-skills-private" / "skills"
     if private.is_dir():
         return private
@@ -205,11 +208,13 @@ def _enforce_vscode(home: Path, cli: str, skills_dir: str, report: EnforceReport
     if action:
         report.updated.append(f"{vscode_prompt} ({action})")
 
-    # Clean corrupted python.analysis.include in settings.json if present
+    # Clean corrupted python.analysis.include and enforce chat.agentSkillsLocations across all profiles
     settings_path = code_user / "settings.json"
-    if settings_path.is_file():
+    if settings_path.parent.exists():
         try:
-            sdata = json.loads(settings_path.read_text(encoding="utf-8"))
+            sdata = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+            if not isinstance(sdata, dict):
+                sdata = {}
             inc = sdata.get("python.analysis.include")
             if isinstance(inc, list) and any(x in ("", "List Item") for x in inc):
                 cleaned = [x for x in inc if x not in ("", "List Item")]
@@ -217,12 +222,27 @@ def _enforce_vscode(home: Path, cli: str, skills_dir: str, report: EnforceReport
                     sdata["python.analysis.include"] = cleaned
                 else:
                     sdata.pop("python.analysis.include", None)
-                if _write_if_changed(settings_path, json.dumps(sdata, indent=4) + "\n", dry_run=dry_run):
-                    report.updated.append(str(settings_path))
+            locs = sdata.get("chat.agentSkillsLocations")
+            if not isinstance(locs, dict):
+                locs = {}
+            if "~/.dearsoft-skills-private" in locs and not (home / ".dearsoft-skills-private").exists():
+                locs.pop("~/.dearsoft-skills-private", None)
+            locs[skills_dir] = True
+            sdata["chat.agentSkillsLocations"] = locs
+            apply_all = sdata.get("workbench.settings.applyToAllProfiles")
+            if not isinstance(apply_all, list):
+                apply_all = []
+            if "chat.agentSkillsLocations" not in apply_all:
+                apply_all.append("chat.agentSkillsLocations")
+            sdata["workbench.settings.applyToAllProfiles"] = apply_all
+            if _write_if_changed(settings_path, json.dumps(sdata, indent=4) + "\n", dry_run=dry_run):
+                report.updated.append(str(settings_path))
+            else:
+                report.ok.append(str(settings_path))
         except Exception:
             pass
 
-    # Repair truncated JSON / missing braces in VS Code profile settings if invalid
+    # Repair truncated JSON / missing braces and keep chat.agentSkillsLocations in VS Code profiles
     for prof_dir in (code_user / "profiles").glob("*") if (code_user / "profiles").is_dir() else []:
         prof_settings = prof_dir / "settings.json"
         if prof_settings.is_file():
@@ -238,6 +258,18 @@ def _enforce_vscode(home: Path, cli: str, skills_dir: str, report: EnforceReport
                 fixed = "{\n" + stripped
             # Strip trailing commas before closing braces so strict JSON parsers succeed
             fixed = re.sub(r",(\s*[}\]])", r"\1", fixed)
+            try:
+                pdata = json.loads(fixed)
+                if isinstance(pdata, dict):
+                    plocs = pdata.get("chat.agentSkillsLocations")
+                    if not isinstance(plocs, dict):
+                        plocs = {}
+                    if plocs.get(skills_dir) is not True:
+                        plocs[skills_dir] = True
+                        pdata["chat.agentSkillsLocations"] = plocs
+                        fixed = json.dumps(pdata, indent=2) + "\n"
+            except Exception:
+                pass
             if fixed != raw:
                 if _write_if_changed(prof_settings, fixed, dry_run=dry_run):
                     report.updated.append(str(prof_settings))
