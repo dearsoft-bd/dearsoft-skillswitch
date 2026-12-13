@@ -140,7 +140,52 @@ class Store:
             self._conn.execute("DELETE FROM providers WHERE id=?", (provider_id,))
             self._conn.execute("DELETE FROM app_bindings WHERE provider_id=?", (provider_id,))
             self._conn.execute("DELETE FROM daemon_settings WHERE key='active_configuration_profile'")
+            self._conn.execute("DELETE FROM daemon_settings WHERE key='active_provider_id' AND value=?", (provider_id,))
             self._conn.commit()
+
+    def active_provider(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT p.* FROM providers p JOIN daemon_settings s ON s.value=p.id "
+                "WHERE s.key='active_provider_id' AND p.enabled=1"
+            ).fetchone()
+        return self._row_provider(row) if row else None
+
+    def activate_provider(self, provider_id: Optional[str], model: Optional[str] = None) -> Dict[str, Any]:
+        """Select a preferred provider/model without disabling fallback providers."""
+        clean_id = str(provider_id or "").strip()
+        if not clean_id:
+            with self._lock:
+                self._conn.execute("DELETE FROM daemon_settings WHERE key='active_provider_id'")
+                self._conn.commit()
+            return {"ok": True, "id": None, "default_model": None}
+        clean_model = str(model or "").strip()
+        if not clean_model or len(clean_model) > 200 or any(c in clean_model for c in "\r\n\x00"):
+            raise ValueError("model must be 1-200 safe characters")
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT * FROM providers WHERE id=?", (clean_id,)).fetchone()
+                if row is None:
+                    raise KeyError("provider_not_found")
+                if not row["enabled"]:
+                    raise ValueError("provider_disabled")
+                models = json.loads(row["models_json"] or "[]")
+                if clean_model not in models:
+                    models.append(clean_model)
+                self._conn.execute(
+                    "UPDATE providers SET default_model=?, models_json=? WHERE id=?",
+                    (clean_model, json.dumps(models[:100]), clean_id),
+                )
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO daemon_settings (key, value) VALUES ('active_provider_id', ?)",
+                    (clean_id,),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return {"ok": True, "id": clean_id, "default_model": clean_model}
 
     # -- configuration snapshots ---------------------------------------
     def create_configuration_profile(self, display_name: str) -> Dict[str, Any]:
@@ -343,6 +388,7 @@ class Store:
             self._conn.commit()
 
     def savings_summary(self) -> Dict[str, Any]:
+        since = time.time() - 30 * 86400
         with self._lock:
             zero = self._conn.execute(
                 "SELECT COUNT(*) c, COALESCE(SUM(tokens_saved),0) t FROM skill_usage_metrics WHERE kind='zero_token_hit'"
@@ -350,8 +396,19 @@ class Store:
             prov = self._conn.execute(
                 "SELECT COUNT(*) c FROM skill_usage_metrics WHERE kind='provider_call'"
             ).fetchone()
+            recent = self._conn.execute(
+                "SELECT COUNT(*) c FROM skill_usage_metrics WHERE kind='provider_call' AND ts>=?", (since,)
+            ).fetchone()
+            by_provider = self._conn.execute(
+                "SELECT provider_id, COUNT(*) requests FROM skill_usage_metrics "
+                "WHERE kind='provider_call' GROUP BY provider_id ORDER BY requests DESC"
+            ).fetchall()
         return {
             "zero_token_hits": zero["c"],
             "tokens_saved": zero["t"],
             "provider_calls": prov["c"],
+            "provider_calls_30d": recent["c"],
+            "provider_breakdown": [{"provider_id": row["provider_id"] or "unknown", "requests": row["requests"]} for row in by_provider],
+            "token_usage_available": False,
+            "cost_tracking_available": False,
         }

@@ -127,6 +127,33 @@ def test_daemon_rest_api(tmp_path, monkeypatch):
     req = urllib.request.Request(base + "/api/providers", data=json.dumps(profile).encode(), headers=headers)
     assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
 
+    d._providers.test = lambda provider_id: {
+        "id": provider_id, "status": "ready", "models": ["discovered-model"],
+    }
+    req = urllib.request.Request(
+        base + "/api/providers/test-provider/test",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    discovery = json.loads(urllib.request.urlopen(req).read())
+    assert discovery["models_saved"] >= 1
+    assert "discovered-model" in d.store.list_providers()[0]["models"]
+
+    req = urllib.request.Request(
+        base + "/api/providers/active",
+        data=json.dumps({"id": "test-provider", "model": "discovered-model"}).encode(),
+        headers=headers,
+        method="PUT",
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["id"] == "test-provider"
+    req = urllib.request.Request(
+        base + "/api/providers/active", headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["default_model"] == "discovered-model"
+    req = urllib.request.Request(
+        base + "/api/providers/active", data=b"{}", headers=headers, method="PUT",
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["id"] is None
+
     req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
     listed = json.loads(urllib.request.urlopen(req).read())
     assert listed[0]["has_api_key"] is True
@@ -171,7 +198,7 @@ def test_daemon_rest_api(tmp_path, monkeypatch):
     assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
     req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
     restored = json.loads(urllib.request.urlopen(req).read())
-    assert next(p for p in restored if p["id"] == "test-provider")["default_model"] == "test-model"
+    assert next(p for p in restored if p["id"] == "test-provider")["default_model"] == "discovered-model"
 
     req = urllib.request.Request(base + "/api/config/profiles/export", headers={"Authorization": f"Bearer {tok}"})
     config_export = json.loads(urllib.request.urlopen(req).read())

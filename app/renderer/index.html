@@ -132,6 +132,28 @@
         </div>
         <p class="store-note">The first connection creates this local profile with the passphrase you choose. Later connections must use the same passphrase. The session stays in memory and expires after 12 hours.</p>
         <div id="managedProviderTools" class="managed-provider-tools" hidden>
+          <section class="quick-switch-panel" aria-labelledby="quickSwitchHeading">
+            <div class="section-head">
+              <h2 id="quickSwitchHeading">Quick provider &amp; model switch</h2>
+              <span id="activeProviderStatus" role="status">Automatic fallback is active</span>
+            </div>
+            <div class="quick-switch-controls">
+              <label>Provider<select id="quickSwitchProvider"><option value="">Choose a provider</option></select></label>
+              <label>Model<input id="quickSwitchModel" list="quickSwitchModels" maxlength="200" placeholder="Choose or enter a model ID" /><datalist id="quickSwitchModels"></datalist></label>
+              <button id="quickSwitchActivate" class="primary">Switch provider</button>
+              <button id="quickSwitchClear" class="ghost">Use automatic fallback</button>
+            </div>
+            <p class="store-note">Local skills and the built-in local model still run first. The selected provider is preferred after those tiers; paid providers still obey their budget checks.</p>
+          </section>
+          <section class="usage-panel" aria-labelledby="providerUsageHeading">
+            <div class="section-head">
+              <h2 id="providerUsageHeading">Usage &amp; provider activity</h2>
+              <button id="usageRefresh" class="ghost small">Refresh</button>
+            </div>
+            <div class="usage-summary" id="usageSummary" role="status">Connect to see recorded provider activity.</div>
+            <div id="usageProviderBreakdown" class="usage-provider-breakdown"></div>
+            <p class="store-note">Shows recorded request counts and zero-token hits. Provider token totals and cost are unavailable, so they are not estimated.</p>
+          </section>
           <div class="managed-provider-toolbar">
             <button id="providerExport" class="ghost">Export profiles</button>
             <button id="providerImport" class="ghost">Import profiles</button>

@@ -31,6 +31,15 @@ const els = {
   configurationProfileExport: document.getElementById("configurationProfileExport"),
   configurationProfileImport: document.getElementById("configurationProfileImport"),
   configurationProfileList: document.getElementById("configurationProfileList"),
+  quickSwitchProvider: document.getElementById("quickSwitchProvider"),
+  quickSwitchModel: document.getElementById("quickSwitchModel"),
+  quickSwitchModels: document.getElementById("quickSwitchModels"),
+  quickSwitchActivate: document.getElementById("quickSwitchActivate"),
+  quickSwitchClear: document.getElementById("quickSwitchClear"),
+  activeProviderStatus: document.getElementById("activeProviderStatus"),
+  usageRefresh: document.getElementById("usageRefresh"),
+  usageSummary: document.getElementById("usageSummary"),
+  usageProviderBreakdown: document.getElementById("usageProviderBreakdown"),
   ghStatus: document.getElementById("ghStatus"),
   ghGuide: document.getElementById("ghGuide"),
   ghToken: document.getElementById("ghToken"),
@@ -70,6 +79,7 @@ const STATE_LABEL = {
 let busy = false;
 let managedProviders = [];
 let configurationProfiles = [];
+let activeProvider = null;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -193,11 +203,6 @@ const PROVIDER_STATE = {};
 
 function renderGithub(state) {
   if (!state) return;
-  if (els.ghCliBadge) {
-    const cliConnected = state.connected && state.method === "gh";
-    els.ghCliBadge.textContent = cliConnected ? `gh CLI signed in (${state.login})` : "gh CLI not connected";
-    els.ghCliBadge.classList.toggle("connected", cliConnected);
-  }
   const source = state.source || {};
   const last = source.last && source.last.at
     ? `last update ${new Date(source.last.at).toLocaleString()} — ${source.last.ok ? "ok" : source.last.detail}`
@@ -295,13 +300,47 @@ function renderManagedProviders(providers) {
   els.managedProviderList.innerHTML = managedProviders.length ? managedProviders.map((p) => `
     <article class="managed-provider" data-managed-provider="${esc(p.id)}">
       <div class="managed-provider-main">
-        <div class="managed-provider-title"><strong>${esc(p.display_name)}</strong><span class="pill ${p.enabled ? "guarded" : "not_configured"}">${p.enabled ? "Enabled" : "Disabled"}</span></div>
+        <div class="managed-provider-title"><strong>${esc(p.display_name)}</strong>${activeProvider?.id === p.id ? '<span class="pill guarded">Active</span>' : ""}<span class="pill ${p.enabled ? "guarded" : "not_configured"}">${p.enabled ? "Enabled" : "Disabled"}</span></div>
         <div class="managed-provider-meta">${esc(p.base_url)} · ${esc(p.default_model || "No default model")} · ${esc(p.tier)} · priority ${esc(p.priority)}</div>
         <div class="managed-provider-meta">${p.models?.length ? `${p.models.length} saved models` : "Model list not configured"} · ${p.has_api_key ? "API key saved" : "No API key"}</div>
       </div>
       <div class="managed-provider-actions"><button class="ghost" data-profile-test="${esc(p.id)}">Test</button><button class="ghost" data-profile-duplicate="${esc(p.id)}">Duplicate</button><button class="ghost" data-profile-edit="${esc(p.id)}">Edit</button><button class="danger-btn" data-profile-delete="${esc(p.id)}">Delete</button></div>
       <div class="managed-provider-result" data-profile-result="${esc(p.id)}" role="status"></div>
     </article>`).join("") : '<p class="empty">No provider profiles yet. Add one above.</p>';
+}
+
+function renderQuickSwitch(providers) {
+  const enabled = providers.filter((provider) => provider.enabled);
+  const currentSelection = els.quickSwitchProvider.value;
+  els.quickSwitchProvider.innerHTML = '<option value="">Choose a provider</option>' + enabled
+    .map((provider) => `<option value="${esc(provider.id)}">${esc(provider.display_name)}</option>`).join("");
+  const selectedId = enabled.some((provider) => provider.id === activeProvider?.id)
+    ? activeProvider.id
+    : enabled.some((provider) => provider.id === currentSelection) ? currentSelection : "";
+  els.quickSwitchProvider.value = selectedId;
+  const selected = enabled.find((provider) => provider.id === selectedId);
+  els.quickSwitchModels.innerHTML = (selected?.models || []).map((model) => `<option value="${esc(model)}"></option>`).join("");
+  if (activeProvider && selectedId === activeProvider.id) {
+    els.quickSwitchModel.value = activeProvider.default_model || "";
+    els.activeProviderStatus.textContent = `Active: ${activeProvider.display_name} · ${activeProvider.default_model || "model not set"}`;
+  } else if (selected && !els.quickSwitchModel.value) {
+    els.quickSwitchModel.value = selected.default_model || "";
+    els.activeProviderStatus.textContent = "Choose a model, then switch provider.";
+  } else if (!activeProvider) {
+    els.activeProviderStatus.textContent = "Automatic fallback is active";
+  }
+}
+
+function renderProviderUsage(usage) {
+  if (!usage || !els.usageSummary) return;
+  els.usageSummary.innerHTML = `
+    <div class="usage-stat"><strong>${esc(usage.provider_calls_30d ?? 0)}</strong>provider calls · last 30 days</div>
+    <div class="usage-stat"><strong>${esc(usage.provider_calls ?? 0)}</strong>provider calls · all time</div>
+    <div class="usage-stat"><strong>${esc(usage.zero_token_hits ?? 0)}</strong>zero-token skill matches</div>
+    <div class="usage-stat"><strong>${esc(usage.tokens_saved ?? 0)}</strong>estimated tokens saved</div>`;
+  els.usageProviderBreakdown.innerHTML = (usage.provider_breakdown || []).length
+    ? usage.provider_breakdown.map((item) => `<span class="usage-provider-item">${esc(item.provider_id)}: <strong>${esc(item.requests)}</strong> calls</span>`).join("")
+    : '<span class="empty">No provider calls recorded yet.</span>';
 }
 
 function renderConfigurationProfiles(profiles) {
@@ -325,7 +364,14 @@ async function loadManagedProviders() {
     return;
   }
   setProviderStoreConnected(true);
+  const [activeResult, usageResult] = await Promise.all([
+    window.skillSwitch.activeProvider(),
+    window.skillSwitch.providerUsage(),
+  ]);
+  activeProvider = activeResult.ok ? activeResult.data : null;
   renderManagedProviders(result.data);
+  renderQuickSwitch(result.data);
+  if (usageResult.ok) renderProviderUsage(usageResult.data);
   const snapshots = await window.skillSwitch.configurationProfiles();
   if (snapshots.ok) renderConfigurationProfiles(snapshots.data);
   else providerStoreMessage(`Could not load configuration snapshots: ${snapshots.error}`, true);
@@ -436,7 +482,7 @@ document.addEventListener("click", async (event) => {
     target.disabled = true;
     const result = await window.skillSwitch.testProviderProfile(profileTest);
     const detail = result.ok
-      ? `${result.data.status}${result.data.latency_ms != null ? ` · ${result.data.latency_ms} ms` : ""}${result.data.models?.length ? ` · ${result.data.models.length} models: ${result.data.models.slice(0, 5).join(", ")}` : ""}${result.data.code ? ` · HTTP ${result.data.code}` : ""}`
+      ? `${result.data.status}${result.data.latency_ms != null ? ` · ${result.data.latency_ms} ms` : ""}${result.data.models?.length ? ` · ${result.data.models.length} discovered models${result.data.models_saved ? ` · ${result.data.models_saved} saved` : ""}` : ""}${result.data.code ? ` · HTTP ${result.data.code}` : ""}`
       : result.error;
     const box = els.managedProviderList.querySelector(`[data-profile-result="${profileTest}"]`);
     if (box) {
@@ -444,6 +490,7 @@ document.addEventListener("click", async (event) => {
       box.className = `managed-provider-result ${result.ok && result.data.status === "ready" ? "ok" : "bad"}`;
     }
     target.disabled = false;
+    if (result.ok && result.data.models_saved) await loadManagedProviders();
     return;
   }
   if (profileEdit) {
@@ -605,6 +652,51 @@ els.providerStoreDisconnect.addEventListener("click", async () => {
   renderManagedProviders([]);
   renderConfigurationProfiles([]);
   setProviderStoreConnected(false);
+});
+
+els.quickSwitchProvider.addEventListener("change", () => {
+  const provider = managedProviders.find((item) => item.id === els.quickSwitchProvider.value);
+  els.quickSwitchModels.innerHTML = (provider?.models || []).map((model) => `<option value="${esc(model)}"></option>`).join("");
+  els.quickSwitchModel.value = provider?.default_model || "";
+});
+
+els.quickSwitchActivate.addEventListener("click", async () => {
+  const providerId = els.quickSwitchProvider.value;
+  const provider = managedProviders.find((item) => item.id === providerId);
+  const model = els.quickSwitchModel.value.trim() || provider?.default_model || "";
+  if (!providerId || !model) {
+    providerStoreMessage("Choose a provider and model before switching.", true);
+    return;
+  }
+  els.quickSwitchActivate.disabled = true;
+  try {
+    const result = await window.skillSwitch.activateProvider(providerId, model);
+    if (!result.ok) providerStoreMessage(`Provider switch failed: ${result.error}`, true);
+    else {
+      providerStoreMessage(`Active provider: ${provider.display_name} · ${model}`);
+      await loadManagedProviders();
+    }
+  } finally {
+    els.quickSwitchActivate.disabled = false;
+  }
+});
+
+els.quickSwitchClear.addEventListener("click", async () => {
+  const result = await window.skillSwitch.clearActiveProvider();
+  if (!result.ok) providerStoreMessage(`Could not return to automatic fallback: ${result.error}`, true);
+  else {
+    providerStoreMessage("Automatic provider fallback is active.");
+    activeProvider = null;
+    await loadManagedProviders();
+  }
+});
+
+els.usageRefresh.addEventListener("click", async () => {
+  els.usageRefresh.disabled = true;
+  const result = await window.skillSwitch.providerUsage();
+  if (result.ok) renderProviderUsage(result.data);
+  else providerStoreMessage(`Could not refresh usage: ${result.error}`, true);
+  els.usageRefresh.disabled = false;
 });
 
 els.configurationProfileSave.addEventListener("click", async () => {

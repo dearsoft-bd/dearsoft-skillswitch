@@ -593,6 +593,17 @@ function registerIpc() {
     return { ok: true };
   });
   ipcMain.handle("ss:providerProfiles", async () => providerStoreRequest("/api/providers"));
+  ipcMain.handle("ss:activeProvider", async () => providerStoreRequest("/api/providers/active"));
+  ipcMain.handle("ss:activateProvider", async (_e, id, model) => {
+    const cleanId = String(id || "").trim();
+    const cleanModel = String(model || "").trim();
+    if (!cleanId || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(cleanId) || !cleanModel || cleanModel.length > 200) {
+      return { ok: false, error: "provider_and_model_required" };
+    }
+    return providerStoreRequest("/api/providers/active", { method: "PUT", body: { id: cleanId, model: cleanModel } });
+  });
+  ipcMain.handle("ss:clearActiveProvider", async () => providerStoreRequest("/api/providers/active", { method: "PUT", body: { id: null } }));
+  ipcMain.handle("ss:providerUsage", async () => providerStoreRequest("/api/metrics/savings"));
   ipcMain.handle("ss:saveProviderProfile", async (_e, profile) => {
     if (!profile || typeof profile !== "object") return { ok: false, error: "invalid_profile" };
     return providerStoreRequest("/api/providers", { method: "POST", body: profile });

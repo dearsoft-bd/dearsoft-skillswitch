@@ -82,6 +82,38 @@ def test_delete_removes_profile_and_key(registry):
     assert vault.get_secret("provider/my-provider") is None
 
 
+def test_quick_switch_sets_model_and_clear_restores_automatic_selection(registry):
+    profiles, _ = registry
+    profiles.add(profile(), api_key="secret-value")
+
+    selected = profiles.store.activate_provider("my-provider", "model-b")
+
+    assert selected["id"] == "my-provider"
+    assert selected["default_model"] == "model-b"
+    assert profiles.store.active_provider()["models"] == ["model-a", "model-b"]
+    profiles.store.activate_provider(None)
+    assert profiles.store.active_provider() is None
+
+
+def test_quick_switch_rejects_disabled_profile_and_unsafe_model(registry):
+    profiles, _ = registry
+    profiles.add(profile(enabled=False), api_key="secret-value")
+    with pytest.raises(ValueError, match="disabled"):
+        profiles.store.activate_provider("my-provider", "model-a")
+    profiles.add(profile(), api_key="secret-value")
+    with pytest.raises(ValueError, match="model"):
+        profiles.store.activate_provider("my-provider", "bad\nmodel")
+
+
+def test_savings_summary_reports_provider_calls_without_claiming_token_cost_data(registry):
+    profiles, _ = registry
+    summary = profiles.store.savings_summary()
+    assert summary["provider_calls_30d"] == 0
+    assert summary["provider_breakdown"] == []
+    assert summary["token_usage_available"] is False
+    assert summary["cost_tracking_available"] is False
+
+
 @pytest.mark.parametrize("changes", [
     {"id": "../unsafe"},
     {"base_url": "http://api.example.test/v1"},

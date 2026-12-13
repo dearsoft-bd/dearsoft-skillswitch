@@ -72,9 +72,20 @@ class FallbackRouter:
                 self.store.record_metric("provider_call", task=task, provider_id="local-llm")
                 return RouteResult(2, "local-llm", "local synthesis", output=out)
 
+        # A deliberate quick-switch preference runs before automatic provider
+        # selection, while the zero-token and built-in local tiers still win.
+        active = self.store.active_provider()
+        active_id = active["id"] if active else None
+        if active and active["enabled"] and self._budget_ok(active):
+            out = self._chat(active["base_url"], task, active)
+            if out is not None:
+                self.store.record_metric("provider_call", task=task, provider_id=active_id)
+                tier = 3 if active["tier"] == "free" else 4
+                return RouteResult(tier, active_id, "selected provider", output=out)
+
         # Tier 3 — free providers
         for prov in self._ordered():
-            if prov["tier"] != "free" or not prov["enabled"]:
+            if prov["id"] == active_id or prov["tier"] != "free" or not prov["enabled"]:
                 continue
             out = self._chat(prov["base_url"], task, prov)
             if out is not None:
@@ -83,7 +94,7 @@ class FallbackRouter:
 
         # Tier 4 — paid with budget caps
         for prov in self._ordered():
-            if prov["tier"] not in ("paid-fallback", "paid") or not prov["enabled"]:
+            if prov["id"] == active_id or prov["tier"] not in ("paid-fallback", "paid") or not prov["enabled"]:
                 continue
             if not self._budget_ok(prov):
                 continue

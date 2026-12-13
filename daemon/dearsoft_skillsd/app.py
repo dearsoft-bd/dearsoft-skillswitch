@@ -323,6 +323,12 @@ class Daemon:
                         return
                     self._send(200, [self._public_provider(p) for p in daemon.store.list_providers()])
                     return
+                if self.path == "/api/providers/active":
+                    if self._auth() is None:
+                        return
+                    provider = daemon.store.active_provider()
+                    self._send(200, self._public_provider(provider) if provider else None)
+                    return
                 if self.path == "/api/providers/export":
                     if self._auth() is None:
                         return
@@ -353,7 +359,15 @@ class Daemon:
                     if not pid or "/" in pid or daemon._providers is None:
                         self._send(404, {"error": "not_found"})
                     else:
-                        self._send(200, daemon._providers.test(pid))
+                        result = daemon._providers.test(pid)
+                        if result.get("status") == "ready" and result.get("models"):
+                            current = next((p for p in daemon.store.list_providers() if p["id"] == pid), None)
+                            if current:
+                                merged = list(dict.fromkeys((current.get("models") or []) + result["models"] + ([current["default_model"]] if current.get("default_model") else [])))[:100]
+                                if merged != current.get("models"):
+                                    saved = daemon._providers.add({**current, "models": merged})
+                                    result["models_saved"] = len(saved["models"])
+                        self._send(200, result)
                     return
                 if self.path == "/api/health":
                     self._send(200, {"ok": True, "skills": daemon.index.skill_count})
@@ -408,6 +422,18 @@ class Daemon:
 
             def do_PUT(self):
                 if self._auth() is None:
+                    return
+                if self.path == "/api/providers/active":
+                    data = self._body()
+                    try:
+                        if not isinstance(data, dict):
+                            raise ValueError("request body must be an object")
+                        result = daemon.store.activate_provider(data.get("id"), data.get("model"))
+                        self._send(200, result)
+                    except KeyError as exc:
+                        self._send(404, {"error": str(exc)})
+                    except (TypeError, ValueError) as exc:
+                        self._send(400, {"error": str(exc)})
                     return
                 prefix = "/api/config/profiles/"
                 suffix = "/activate"
