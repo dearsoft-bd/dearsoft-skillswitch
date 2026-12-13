@@ -27,7 +27,8 @@ def get_default_skills_dirs() -> List[Path]:
     candidates.append(Path.cwd() / "skills")
     candidates.append(Path.cwd() / ".agents" / "skills")
 
-    # 3. DearSoft Private repo location
+    # 3. User data/skills and DearSoft Private repo location
+    candidates.append(Path.home() / "data" / "skills")
     candidates.append(Path.home() / "projects" / "dearsoft-skills-private" / "skills")
 
     # 4. Global Antigravity Plugin location

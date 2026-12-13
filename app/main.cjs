@@ -2,12 +2,13 @@
 
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Notification, safeStorage, clipboard } = require("electron");
 const { createPermissionBroker } = require("./engine/permissions.cjs");
-const { engineEnv } = require("./engine/core.cjs");
+const { engineEnv, resolveGhCommand } = require("./engine/core.cjs");
 const { PROVIDERS, testProvider } = require("./engine/providers.cjs");
 const { updateSkillsFromGithub, DEFAULT_REPO } = require("./engine/github-update.cjs");
 const { importSkill, importFolder } = require("./engine/skill-import.cjs");
 const { detectOnce, defaultRoots, startAutoDetect: startDetectLoop } = require("./engine/auto-detect.cjs");
 const { selfCheck } = require("./engine/self-heal.cjs");
+const { getAutoStartState, setAutoStart } = require("./engine/autostart.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
@@ -41,7 +42,7 @@ function loadSettings() {
   try {
     return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
   } catch {
-    return { autoHeal: true, autoUpdate: true, autoDetect: true, engineCommand: null, tokenGate: true };
+    return { autoHeal: true, autoUpdate: true, autoDetect: true, engineCommand: null, tokenGate: true, autoStart: true };
   }
 }
 
@@ -88,8 +89,14 @@ async function providerStoreRequest(route, options = {}) {
 const GITHUB_REPO = "https://github.com/dearsoft-bd/dearsoft-skills-engine";
 
 function ghLoginFromCli() {
-  const res = spawnSync("gh", ["api", "user", "--jq", ".login"], { timeout: 15000, encoding: "utf8", windowsHide: true });
-  return res.status === 0 ? (res.stdout || "").trim() || null : null;
+  const gh = resolveGhCommand();
+  if (!gh) return null;
+  const res = spawnSync(gh, ["api", "user", "--jq", ".login"], { timeout: 15000, encoding: "utf8", windowsHide: true });
+  if (res.status === 0 && (res.stdout || "").trim()) return res.stdout.trim();
+  const status = spawnSync(gh, ["auth", "status"], { timeout: 10000, encoding: "utf8", windowsHide: true });
+  const text = `${status.stdout || ""}\n${status.stderr || ""}`;
+  const m = text.match(/Logged in to [^\s]+ account ([^\s(]+)/i);
+  return status.status === 0 && m ? m[1].trim() : null;
 }
 
 async function validateGithubToken(token) {
@@ -108,16 +115,29 @@ async function validateGithubToken(token) {
 function githubSnapshot() {
   const settings = loadSettings();
   const saved = settings.github || {};
+  const ghCommand = resolveGhCommand();
+  const cliLogin = ghLoginFromCli();
   let login = saved.login || null;
   let method = saved.method || null;
-  if (!login) {
-    login = ghLoginFromCli();
-    method = login ? "gh" : null;
+  if (!login && cliLogin) {
+    login = cliLogin;
+    method = "gh";
   }
   return {
     connected: Boolean(login),
     login,
     method,
+    ghInstalled: Boolean(ghCommand),
+    ghCommand: ghCommand || null,
+    ghCliLogin: cliLogin,
+    authCommands: {
+      login: "gh auth login --web -h github.com -s repo,read:org",
+      tokenLogin: "gh auth login --with-token",
+      status: "gh auth status",
+      install: process.platform === "win32"
+        ? "winget install GitHub.cli"
+        : process.platform === "darwin" ? "brew install gh" : "sudo apt install gh",
+    },
     repo: GITHUB_REPO,
     profileUrl: login ? `https://github.com/${login}` : null,
     source: {
@@ -200,7 +220,17 @@ function refreshTrayMenu() {
         click: (item) => {
           if (!engine) return;
           engine.autoHeal(item.checked);
-          saveSettings({ autoHeal: item.checked });
+          saveSettings({ ...loadSettings(), autoHeal: item.checked });
+        },
+      },
+      {
+        label: "Auto-run on boot",
+        type: "checkbox",
+        checked: getAutoStartState({ app }).enabled,
+        click: (item) => {
+          setAutoStart(item.checked, { app });
+          saveSettings({ ...loadSettings(), autoStart: Boolean(item.checked) });
+          pushEvent({ type: "setting", ok: true, detail: `auto-run ${item.checked ? "on" : "off"}`, at: new Date().toISOString() });
         },
       },
       { type: "separator" },
@@ -412,6 +442,23 @@ function startEngine() {
       });
     }, 15000);
   }
+  if (!headlessRun) {
+    try {
+      setAutoStart(settings.autoStart !== false, { app });
+    } catch {
+      /* best-effort */
+    }
+    if (settings.autoHeal !== false) {
+      setTimeout(() => {
+        try {
+          engine.enforce(null);
+          refreshTrayMenu();
+        } catch {
+          /* best-effort startup enforce */
+        }
+      }, 2500);
+    }
+  }
   startAutoDetect();
   startSelfCheck();
 }
@@ -420,6 +467,7 @@ function fullSnapshot() {
   const settings = loadSettings();
   return {
     ...engine.snapshot(),
+    autoStart: getAutoStartState({ app }).enabled,
     activity,
     permissions: permissionSnapshot(),
     github: githubSnapshot(),
@@ -451,8 +499,15 @@ function registerIpc() {
   ipcMain.handle("ss:rollback", (_e, appId) => engine.rollback(appId));
   ipcMain.handle("ss:autoHeal", (_e, on) => {
     engine.autoHeal(on);
-    saveSettings({ autoHeal: Boolean(on) });
+    saveSettings({ ...loadSettings(), autoHeal: Boolean(on) });
     return engine.snapshot();
+  });
+  ipcMain.handle("ss:setAutoStart", (_e, on) => {
+    setAutoStart(Boolean(on), { app });
+    saveSettings({ ...loadSettings(), autoStart: Boolean(on) });
+    pushEvent({ type: "setting", ok: true, detail: `auto-run ${on ? "on" : "off"}`, at: new Date().toISOString() });
+    refreshTrayMenu();
+    return fullSnapshot();
   });
   ipcMain.handle("ss:openConfig", (_e, appId) => {
     const status = engine.snapshot().apps.find((a) => a.id === appId);
@@ -640,15 +695,6 @@ function registerIpc() {
     }
   });
   ipcMain.handle("ss:githubState", () => githubSnapshot());
-  ipcMain.handle("ss:copyGithubCommand", (_e, command) => {
-    const allowed = new Set([
-      "gh auth login --web -h github.com -s repo,read:org",
-      "gh auth status",
-    ]);
-    if (!allowed.has(command)) return { ok: false };
-    clipboard.writeText(command);
-    return { ok: true };
-  });
   ipcMain.handle("ss:githubConnect", async (_e, token) => {
     const clean = String(token || "").trim();
     if (clean) {
@@ -660,8 +706,20 @@ function registerIpc() {
       pushEvent({ type: "github", ok: true, detail: `connected as ${check.login}`, at: new Date().toISOString() });
       return { ok: true, login: check.login, avatar: check.avatar };
     }
+    const ghCommand = resolveGhCommand();
+    if (!ghCommand) {
+      return {
+        ok: false,
+        detail: "GitHub CLI (gh) not found. Install it first or paste a personal access token below.",
+      };
+    }
     const login = ghLoginFromCli();
-    if (!login) return { ok: false, detail: "GitHub CLI is not signed in - paste a token instead" };
+    if (!login) {
+      return {
+        ok: false,
+        detail: "GitHub CLI is not signed in. Run `gh auth login --web -h github.com -s repo,read:org` in your terminal, or paste a token below.",
+      };
+    }
     const settings = loadSettings();
     settings.github = { login, method: "gh" };
     saveSettings(settings);
@@ -698,6 +756,10 @@ function registerIpc() {
     pushEvent({ type: "skill_import", ok: result.ok, detail: result.detail, at: new Date().toISOString() });
     if (result.ok && engine) engine.probe();
     return result;
+  });
+  ipcMain.handle("ss:copyText", (_e, text) => {
+    clipboard.writeText(String(text || ""));
+    return true;
   });
   ipcMain.handle("ss:openUrl", (_e, url) => {
     try {

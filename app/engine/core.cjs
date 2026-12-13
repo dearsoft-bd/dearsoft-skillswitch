@@ -4,8 +4,9 @@
  * DearSoft SkillSwitch engine.
  *
  * Keeps the `dearsoft-skills` MCP server first in every supported AI tool's
- * config, with timestamped backups, verification and rollback. Pure Node: no
- * Python, no network, no third-party runtime dependencies.
+ * config, activates local zero-token skills across every tool's skills folder
+ * and instruction rules (plus all VS Code profiles), with timestamped backups,
+ * verification, and rollback. Pure Node: no third-party runtime dependencies.
  */
 
 const fs = require("node:fs");
@@ -15,6 +16,7 @@ const path = require("node:path");
 const HOME = os.homedir();
 const IS_WIN = process.platform === "win32";
 const APPDATA = process.env.APPDATA || path.join(HOME, "AppData", "Roaming");
+const LOCALAPPDATA = process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local");
 const MCP_NAME = "dearsoft-skills";
 const KEEP_BACKUPS = 20;
 
@@ -26,7 +28,7 @@ function defineApps() {
     {
       id: "vscode",
       label: "Visual Studio Code",
-      detail: "MCP config for the user profile and every saved code profile.",
+      detail: "MCP config, auto-skill rules, and skill locations across all profiles.",
       kind: "json",
       serversKey: "servers",
       candidates: [join(vscodeUser, "mcp.json")],
@@ -37,7 +39,7 @@ function defineApps() {
     {
       id: "claude",
       label: "Claude Code",
-      detail: "Global MCP servers in ~/.claude.json.",
+      detail: "Global MCP servers in ~/.claude.json, CLAUDE.md, and ~/.claude/skills.",
       kind: "json",
       serversKey: "mcpServers",
       candidates: [join(HOME, ".claude.json")],
@@ -46,15 +48,15 @@ function defineApps() {
     {
       id: "codex",
       label: "Codex / ChatGPT CLI",
-      detail: "mcp_servers table in ~/.codex/config.toml.",
+      detail: "mcp_servers in ~/.codex/config.toml, AGENTS.md, and ~/.codex/skills.",
       kind: "toml",
       candidates: [join(HOME, ".codex", "config.toml")],
       roots: [join(HOME, ".codex")],
     },
     {
       id: "gemini",
-      label: "Gemini CLI",
-      detail: "mcpServers in ~/.gemini/config/mcp_config.json.",
+      label: "Gemini / Antigravity",
+      detail: "MCP config, GEMINI.md, and ~/.gemini/skills.",
       kind: "json",
       serversKey: "mcpServers",
       candidates: [join(HOME, ".gemini", "config", "mcp_config.json")],
@@ -63,7 +65,7 @@ function defineApps() {
     {
       id: "copilot",
       label: "GitHub Copilot",
-      detail: "mcpServers in ~/.copilot/mcp-config.json.",
+      detail: "mcpServers in ~/.copilot/mcp-config.json and ~/.copilot/skills.",
       kind: "json",
       serversKey: "mcpServers",
       candidates: [join(HOME, ".copilot", "mcp-config.json")],
@@ -72,7 +74,7 @@ function defineApps() {
     {
       id: "opencode",
       label: "OpenCode",
-      detail: "mcp.servers in the OpenCode config.",
+      detail: "mcp.servers in OpenCode config, AGENTS.md, and skills.",
       kind: "json",
       serversKey: "mcp.servers",
       candidates: IS_WIN
@@ -83,7 +85,7 @@ function defineApps() {
     {
       id: "hermes",
       label: "Hermes",
-      detail: "mcp_servers in ~/.hermes/mcp-config.json.",
+      detail: "mcp_servers in ~/.hermes/mcp-config.json and external skills.",
       kind: "json",
       serversKey: "mcp_servers",
       candidates: [join(HOME, ".hermes", "mcp-config.json")],
@@ -178,26 +180,70 @@ function firstKey(obj) {
 
 /* ------------------------------------------------------- skills command/paths */
 
-function findOnPath(name) {
+function extraBinDirs() {
+  if (IS_WIN) {
+    return [
+      join(HOME, ".local", "bin"),
+      join(APPDATA, "npm"),
+      join(LOCALAPPDATA, "Programs", "GitHub CLI"),
+      join(process.env.ProgramFiles || "C:\\Program Files", "GitHub CLI"),
+    ];
+  }
+  return [
+    join(HOME, ".local", "bin"),
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/snap/bin",
+  ];
+}
+
+function resolveCommand(names, extraDirs = []) {
+  const list = Array.isArray(names) ? names : [names];
   const exts = IS_WIN ? [".exe", ".cmd", ".bat", ""] : [""];
-  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = join(dir, name + ext);
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate;
-      } catch {
-        /* keep looking */
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const dirs = Array.from(new Set([...pathDirs, ...extraDirs, ...extraBinDirs()]));
+  for (const name of list) {
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const candidate = join(dir, name + ext);
+        try {
+          if (fs.statSync(candidate).isFile()) return candidate;
+        } catch {
+          /* keep looking */
+        }
       }
     }
   }
   return null;
 }
 
+function findOnPath(name) {
+  return resolveCommand(name);
+}
+
+function resolveGhCommand() {
+  const extensions = IS_WIN ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const ext of extensions) {
+    const userLocal = join(HOME, ".local", "bin", `gh${ext}`);
+    try {
+      if (fs.statSync(userLocal).isFile()) {
+        if (IS_WIN) return userLocal;
+        fs.accessSync(userLocal, fs.constants.X_OK);
+        return userLocal;
+      }
+    } catch {
+      /* prefer the user's local CLI when present; otherwise use PATH */
+    }
+  }
+  return resolveCommand("gh");
+}
+
 function bundledEngineCommand() {
   const roots = [];
   if (process.resourcesPath) roots.push(path.join(process.resourcesPath, "engine"));
   roots.push(path.join(__dirname, "..", "resources", "engine"));
+  roots.push(path.join(__dirname, "..", "..", "engine"));
   for (const root of roots) {
     const bin = path.join(root, "bin", IS_WIN ? "dearsoft-skills.cmd" : "dearsoft-skills");
     try {
@@ -226,14 +272,31 @@ function resolveSkillsCommand(override) {
   return null;
 }
 
+function dirHasAnySkill(dir) {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (fs.existsSync(join(dir, entry.name, "SKILL.md"))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function resolveSkillsDir() {
   const explicit = process.env.DEARSOFT_SKILLS_DIR;
   if (explicit) return explicit;
   const fallbacks = [
+    join(HOME, "data", "skills"),
     join(HOME, "projects", "dearsoft-skills-private", "skills"),
     join(HOME, ".dearsoft", "skills"),
     join(HOME, "dearsoft-skills", "skills"),
   ];
+  for (const f of fallbacks) {
+    if (fs.existsSync(f) && dirHasAnySkill(f)) return f;
+  }
   for (const f of fallbacks) if (fs.existsSync(f)) return f;
   // Fresh machine: the engine creates this folder on first write.
   return join(HOME, ".agents", "skills");
@@ -268,10 +331,6 @@ function appInstalled(app) {
 }
 
 /* ------------------------------------------------------------------- backups */
-
-function backupDir(appId) {
-  return join(this.backupRoot, appId);
-}
 
 function makeBackup(appId, files) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -317,14 +376,12 @@ function buildEntry(existing, opts, app) {
   const command = resolveSkillsCommand(opts && opts.engineCommand) || "dearsoft-skills";
   const dir = resolveSkillsDir();
   if (app && app.id === "opencode") {
-    // OpenCode expects {"type":"local","command":[binary,"mcp"]}; repair legacy
-    // string-style entries instead of preserving a schema it rejects.
     if (existing && typeof existing === "object" && Array.isArray(existing.command)) {
       const head = String(existing.command[0] || "");
-      if (/dearsoft-skills/.test(path.basename(head)) && head !== command) {
-        return { ...existing, command: [command, ...existing.command.slice(1)] };
-      }
-      return existing;
+      const cmd = /dearsoft-skills/.test(path.basename(head)) ? [command, ...existing.command.slice(1)] : existing.command;
+      const environment = { ...(existing.environment || {}) };
+      if (dir) environment.DEARSOFT_SKILLS_DIR = dir;
+      return { ...existing, type: "local", command: cmd, environment };
     }
     const entry = { ...(existing || {}), type: "local", command: [command, "mcp"] };
     delete entry.args;
@@ -333,10 +390,10 @@ function buildEntry(existing, opts, app) {
   }
   if (existing && typeof existing === "object" && !Array.isArray(existing) && existing.command) {
     const old = String(existing.command);
-    if (/dearsoft-skills/.test(path.basename(old)) && old !== command) {
-      return { ...existing, command };
-    }
-    return existing;
+    const nextCmd = /dearsoft-skills/.test(path.basename(old)) ? command : existing.command;
+    const env = { ...(existing.env || {}) };
+    if (dir) env.DEARSOFT_SKILLS_DIR = dir;
+    return { ...existing, command: nextCmd, env };
   }
   const entry = { type: "stdio", command, args: ["mcp"] };
   if (dir) entry.env = { DEARSOFT_SKILLS_DIR: dir };
@@ -357,6 +414,7 @@ function jsonWithDearsoftFirst(app, data, opts) {
 }
 
 const TOML_HEADER = "[mcp_servers.dearsoft-skills]";
+const TOML_ENV_HEADER = "[mcp_servers.dearsoft-skills.env]";
 
 function tomlDearsoftFirst(text, commandOverride) {
   const lines = text.split(/\r?\n/);
@@ -364,32 +422,369 @@ function tomlDearsoftFirst(text, commandOverride) {
   let skipping = false;
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed === TOML_HEADER) {
+    if (trimmed === TOML_HEADER || trimmed.startsWith("[mcp_servers.dearsoft-skills.")) {
       skipping = true;
       continue;
     }
     if (skipping) {
-      if (trimmed.startsWith("[") && trimmed !== TOML_HEADER) skipping = false;
+      if (trimmed.startsWith("[")) skipping = false;
       else continue;
     }
     cleaned.push(line);
   }
+  while (cleaned.length && cleaned[0].trim() === "") cleaned.shift();
   const command = resolveSkillsCommand(commandOverride) || "dearsoft-skills";
+  const dir = resolveSkillsDir();
   const block = [
     TOML_HEADER,
     `command = ${JSON.stringify(command)}`,
     'args = ["mcp"]',
-    "",
-    "",
-  ].join("\n");
-  return block + cleaned.join("\n");
+  ];
+  if (dir) {
+    block.push("", TOML_ENV_HEADER, `DEARSOFT_SKILLS_DIR = ${JSON.stringify(dir)}`);
+  }
+  block.push("", "");
+  return block.join("\n") + cleaned.join("\n");
 }
 
-function tomlDearsoftFirstState(text) {
+function tomlDearsoftFirstState(text, expectedSkillsDir) {
   const dearsoftAt = text.indexOf(TOML_HEADER);
   if (dearsoftAt === -1) return false;
-  const otherAt = text.search(/^\[mcp_servers\.(?!dearsoft-skills\])/m);
-  return otherAt === -1 || dearsoftAt < otherAt;
+  const otherAt = text.search(/^\[mcp_servers\.(?!dearsoft-skills(?:\.|\]))/m);
+  if (otherAt !== -1 && dearsoftAt > otherAt) return false;
+  if (expectedSkillsDir) {
+    const envNeedle = `DEARSOFT_SKILLS_DIR = ${JSON.stringify(expectedSkillsDir)}`;
+    if (!text.includes(envNeedle)) return false;
+  }
+  return true;
+}
+
+/* ----------------------------------------------------- auto-skill activation */
+
+const AUTO_SKILL_PROMPT = `---
+description: DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
+applyTo: '**'
+---
+Follow this 3-step loop on every task:
+1. Zero-Token Local Skills First: call \`dearsoft-skills\` \`resolve_task\`. If \`mode == "local_skill"\`, follow the matched skill and run bundled scripts directly.
+2. Provider Help Only When Needed: \`provider_with_skills\` → pass matched skills as compact context; \`provider_needed\` → use active provider.
+3. Token permission: before any PAID provider call, POST http://127.0.0.1:8766/api/permission/request?wait=1 with {app, reason, est_tokens} and continue only if the response status is "approved". If denied, keep working with local skills.
+4. Auto-Test & Upsert: after a new reusable task, call \`upsert_skill\` to smoke-test and sync across all agents.
+`;
+
+const INSTRUCTIONS_MD = `# DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
+
+Follow this execution loop on every task:
+
+1. **Zero-Token Local Skills First:**
+   - Before spending provider tokens, call the \`dearsoft-skills\` MCP tool \`resolve_task\` (or run \`dearsoft-skills resolve "<task>"\`).
+   - If \`mode == "local_skill"\`, follow the matched skill's instructions and run any bundled scripts directly.
+
+2. **Provider Help Only When Needed:**
+   - If \`mode == "provider_with_skills"\`, use the matched skills as compact context and only ask the provider for the missing delta.
+   - If \`mode == "provider_needed"\`, use the active provider to solve the task.
+
+3. **Auto-Test & Upsert After Work (Never Duplicate):**
+   - After solving a new reusable task or improving an existing workflow, call \`upsert_skill\` (MCP) or \`dearsoft-skills ingest\` to smoke-test, add/update in place, and auto-sync across Claude, Codex/ChatGPT, VS Code, Antigravity, Gemini, Copilot, OpenCode, and Hermes.
+`;
+
+const PROMPT_NAME = "dearsoft-auto-skill-loop.instructions.md";
+const COPILOT_PROMPT = join(HOME, ".copilot", "instructions", PROMPT_NAME);
+const DEARSOFT_PROMPT_MARK = "DearSoft Auto-Skill-Loop";
+
+function ensureMarkedMarkdownFile(filePath, blockContent) {
+  if (!filePath) return { changed: false };
+  let existing = "";
+  const exists = fs.existsSync(filePath);
+  if (exists) {
+    try {
+      existing = fs.readFileSync(filePath, "utf8");
+    } catch {
+      return { changed: false };
+    }
+    if (existing.includes(DEARSOFT_PROMPT_MARK)) return { changed: false };
+  }
+  const next = existing.trim() ? `${existing.trimEnd()}\n\n${blockContent}` : blockContent;
+  writeFileAtomic(filePath, next);
+  return { changed: true };
+}
+
+function appSkillTargets(app) {
+  switch (app.id) {
+    case "vscode":
+      return [join(HOME, ".copilot", "skills"), join(HOME, ".agents", "skills")];
+    case "claude": {
+      const list = [join(HOME, ".claude", "skills")];
+      if (fs.existsSync(join(HOME, ".config", "Claude"))) list.push(join(HOME, ".config", "Claude", "skills"));
+      return list;
+    }
+    case "codex":
+      return [join(HOME, ".codex", "skills"), join(HOME, ".agents", "skills")];
+    case "gemini":
+      return [join(HOME, ".gemini", "skills")];
+    case "copilot":
+      return [join(HOME, ".copilot", "skills")];
+    case "opencode":
+      return [
+        IS_WIN ? join(APPDATA, "opencode", "skills") : join(HOME, ".config", "opencode", "skills"),
+      ];
+    case "hermes":
+      return [join(HOME, ".agents", "skills")];
+    default:
+      return [];
+  }
+}
+
+function listValidSkillDirs(srcDir) {
+  if (!srcDir || !fs.existsSync(srcDir)) return [];
+  const list = [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue; // skips broken/other symlinks in source
+    const full = join(srcDir, entry.name);
+    if (fs.existsSync(join(full, "SKILL.md"))) {
+      list.push({ name: entry.name, path: full });
+    }
+  }
+  return list;
+}
+
+function syncSkillsToTargets(targets, srcDir) {
+  const skills = listValidSkillDirs(srcDir);
+  if (!skills.length) return { synced: 0, updated: 0, cleaned: 0, targets: [] };
+
+  let totalUpdated = 0;
+  let totalCleaned = 0;
+
+  for (const target of targets) {
+    fs.mkdirSync(target, { recursive: true });
+    let existing = [];
+    try {
+      existing = fs.readdirSync(target, { withFileTypes: true });
+    } catch {
+      existing = [];
+    }
+    for (const entry of existing) {
+      if (!entry.isSymbolicLink()) continue;
+      const full = join(target, entry.name);
+      if (!fs.existsSync(full)) {
+        try {
+          fs.unlinkSync(full);
+          totalCleaned += 1;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    for (const skill of skills) {
+      const dst = join(target, skill.name);
+      let stat = null;
+      try {
+        stat = fs.lstatSync(dst);
+      } catch {
+        stat = null;
+      }
+      if (stat) {
+        if (stat.isSymbolicLink()) {
+          let matches = false;
+          try {
+            matches = fs.readlinkSync(dst) === skill.path || fs.realpathSync(dst) === fs.realpathSync(skill.path);
+          } catch {
+            matches = false;
+          }
+          if (matches) continue;
+          fs.unlinkSync(dst);
+        } else {
+          continue; // never overwrite real local directories like .system or microsoft-foundry
+        }
+      }
+      try {
+        fs.symlinkSync(skill.path, dst, IS_WIN ? "junction" : "dir");
+        totalUpdated += 1;
+      } catch {
+        try {
+          fs.cpSync(skill.path, dst, { recursive: true });
+          totalUpdated += 1;
+        } catch {
+          /* best-effort */
+        }
+      }
+    }
+  }
+  return { synced: skills.length, updated: totalUpdated, cleaned: totalCleaned, targets };
+}
+
+function ensureGeminiConfigSkillsLink() {
+  const cfgDir = join(HOME, ".gemini", "config");
+  if (!fs.existsSync(cfgDir)) return;
+  const linkPath = join(cfgDir, "skills");
+  try {
+    fs.lstatSync(linkPath);
+  } catch {
+    try {
+      fs.symlinkSync("../skills", linkPath, IS_WIN ? "junction" : "dir");
+    } catch {
+      /* best-effort */
+    }
+  }
+}
+
+function ensureVscodeSkillsSettings(app, skillsDir) {
+  if (!app || !app.profilesDir || !skillsDir) return false;
+  const userDir = path.dirname(app.profilesDir);
+  const userSettingsPath = join(userDir, "settings.json");
+  let changed = false;
+
+  if (fs.existsSync(userDir)) {
+    let data = {};
+    if (fs.existsSync(userSettingsPath)) {
+      try {
+        data = readJsonLoose(userSettingsPath);
+      } catch {
+        data = {};
+      }
+    }
+    const prevRaw = fs.existsSync(userSettingsPath) ? fs.readFileSync(userSettingsPath, "utf8") : "";
+    const locs =
+      data["chat.agentSkillsLocations"] && typeof data["chat.agentSkillsLocations"] === "object" && !Array.isArray(data["chat.agentSkillsLocations"])
+        ? { ...data["chat.agentSkillsLocations"] }
+        : {};
+    // Remove stale dead ~/.dearsoft-skills-private if missing on disk
+    const stalePrivate = join(HOME, ".dearsoft-skills-private");
+    if (locs["~/.dearsoft-skills-private"] !== undefined && !fs.existsSync(stalePrivate)) {
+      delete locs["~/.dearsoft-skills-private"];
+    }
+    locs[skillsDir] = true;
+    data["chat.agentSkillsLocations"] = locs;
+
+    const applyAll = Array.isArray(data["workbench.settings.applyToAllProfiles"])
+      ? [...data["workbench.settings.applyToAllProfiles"]]
+      : [];
+    if (!applyAll.includes("chat.agentSkillsLocations")) {
+      applyAll.push("chat.agentSkillsLocations");
+    }
+    data["workbench.settings.applyToAllProfiles"] = applyAll;
+
+    const nextRaw = JSON.stringify(data, null, 4) + "\n";
+    if (nextRaw !== prevRaw) {
+      if (fs.existsSync(userSettingsPath) && !fs.existsSync(`${userSettingsPath}.skillswitch.bak`)) {
+        try {
+          fs.copyFileSync(userSettingsPath, `${userSettingsPath}.skillswitch.bak`);
+        } catch {
+          /* ignore */
+        }
+      }
+      writeFileAtomic(userSettingsPath, nextRaw);
+      changed = true;
+    }
+  }
+
+  // Also ensure every saved VS Code profile has chat.agentSkillsLocations set
+  let entries = [];
+  try {
+    entries = fs.readdirSync(app.profilesDir, { withFileTypes: true });
+  } catch {
+    entries = [];
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const profSettings = join(app.profilesDir, entry.name, "settings.json");
+    if (!fs.existsSync(profSettings)) continue;
+    try {
+      const pdata = readJsonLoose(profSettings);
+      const locs =
+        pdata["chat.agentSkillsLocations"] && typeof pdata["chat.agentSkillsLocations"] === "object" && !Array.isArray(pdata["chat.agentSkillsLocations"])
+          ? { ...pdata["chat.agentSkillsLocations"] }
+          : {};
+      if (locs[skillsDir] === true) continue;
+      locs[skillsDir] = true;
+      pdata["chat.agentSkillsLocations"] = locs;
+      writeFileAtomic(profSettings, JSON.stringify(pdata, null, 2) + "\n");
+      changed = true;
+    } catch {
+      /* ignore unreadable profile */
+    }
+  }
+  return changed;
+}
+
+function ensureAutoSkillInstruction(app) {
+  if (!app) return;
+  if (app.id === "vscode") {
+    ensureAutoSkillPrompt(app);
+    return;
+  }
+  if (app.id === "copilot") {
+    ensureMarkedMarkdownFile(COPILOT_PROMPT, AUTO_SKILL_PROMPT);
+    return;
+  }
+  if (app.id === "claude") {
+    if (fs.existsSync(join(HOME, ".claude"))) {
+      ensureMarkedMarkdownFile(join(HOME, ".claude", "CLAUDE.md"), INSTRUCTIONS_MD);
+    }
+    return;
+  }
+  if (app.id === "codex") {
+    if (fs.existsSync(join(HOME, ".codex"))) {
+      ensureMarkedMarkdownFile(join(HOME, ".codex", "AGENTS.md"), INSTRUCTIONS_MD);
+    }
+    return;
+  }
+  if (app.id === "gemini") {
+    if (fs.existsSync(join(HOME, ".gemini"))) {
+      ensureMarkedMarkdownFile(join(HOME, ".gemini", "GEMINI.md"), INSTRUCTIONS_MD);
+      const pluginDir = join(HOME, ".gemini", "config", "plugins", "dearsoft-skills");
+      if (fs.existsSync(pluginDir)) {
+        const rulePath = join(pluginDir, "rules", "AUTO_SKILL_LOOP.md");
+        ensureMarkedMarkdownFile(rulePath, `---\ntrigger: always_on\n---\n\n${INSTRUCTIONS_MD}`);
+      }
+      ensureGeminiConfigSkillsLink();
+    }
+    return;
+  }
+  if (app.id === "opencode") {
+    const ocDir = IS_WIN ? join(APPDATA, "opencode") : join(HOME, ".config", "opencode");
+    if (fs.existsSync(ocDir)) {
+      ensureMarkedMarkdownFile(join(ocDir, "AGENTS.md"), INSTRUCTIONS_MD);
+    }
+  }
+}
+
+function hasAutoSkillInstruction(app) {
+  let file = null;
+  if (app.id === "vscode" || app.id === "copilot") file = COPILOT_PROMPT;
+  else if (app.id === "claude") file = join(HOME, ".claude", "CLAUDE.md");
+  else if (app.id === "codex") file = join(HOME, ".codex", "AGENTS.md");
+  else if (app.id === "gemini") file = join(HOME, ".gemini", "GEMINI.md");
+  else if (app.id === "opencode") file = IS_WIN ? join(APPDATA, "opencode", "AGENTS.md") : join(HOME, ".config", "opencode", "AGENTS.md");
+  else return true;
+  if (!fs.existsSync(file)) return false;
+  try {
+    return fs.readFileSync(file, "utf8").includes(DEARSOFT_PROMPT_MARK);
+  } catch {
+    return false;
+  }
+}
+
+function hasVscodeSkillsSettings(app, skillsDir) {
+  if (!app || !app.profilesDir || !skillsDir) return true;
+  const userSettingsPath = join(path.dirname(app.profilesDir), "settings.json");
+  if (!fs.existsSync(userSettingsPath)) return false;
+  try {
+    const data = readJsonLoose(userSettingsPath);
+    const locs = data["chat.agentSkillsLocations"];
+    const applyAll = data["workbench.settings.applyToAllProfiles"];
+    if (!locs || locs[skillsDir] !== true) return false;
+    if (!Array.isArray(applyAll) || !applyAll.includes("chat.agentSkillsLocations")) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /* --------------------------------------------------------------------- status */
@@ -399,6 +794,7 @@ function statusFor(app, opts) {
   const primary = files.find((f) => fs.existsSync(f)) || files[0];
   const exists = fs.existsSync(primary);
   const installed = appInstalled(app);
+  const skillsDir = resolveSkillsDir();
   const base = {
     id: app.id,
     label: app.label,
@@ -409,24 +805,58 @@ function statusFor(app, opts) {
     backup: latestBackup.call(opts, app.id),
   };
   if (!exists) {
-    return { ...base, state: installed ? "not_configured" : "not_installed", firstServer: null };
+    return { ...base, state: installed ? "not_configured" : "not_installed", firstServer: null, autoSkillsActive: false };
   }
   try {
     let first = null;
     let ok = false;
+    let driftReason = null;
     if (app.kind === "toml") {
       const text = fs.readFileSync(primary, "utf8");
-      ok = tomlDearsoftFirstState(text);
-      first = ok ? MCP_NAME : null;
+      ok = tomlDearsoftFirstState(text, skillsDir);
+      first = text.includes(TOML_HEADER) ? MCP_NAME : null;
+      if (!ok) driftReason = "mcp_or_skills_dir_drift";
     } else {
       const data = readJsonLoose(primary);
       const servers = jsonServersOf(app, data);
       first = firstKey(servers);
       ok = first === MCP_NAME;
+      if (!ok) driftReason = "mcp_not_first";
+      if (ok && skillsDir) {
+        const entry = servers[MCP_NAME] || {};
+        const envObj = app.id === "opencode" ? entry.environment : entry.env;
+        if (!envObj || envObj.DEARSOFT_SKILLS_DIR !== skillsDir) {
+          ok = false;
+          driftReason = "skills_dir_mismatch";
+        }
+      }
     }
-    return { ...base, state: ok ? "guarded" : "drift", firstServer: first };
+
+    if (ok && !hasAutoSkillInstruction(app)) {
+      ok = false;
+      driftReason = "missing_auto_skill_rule";
+    }
+    if (ok && app.id === "vscode" && !hasVscodeSkillsSettings(app, skillsDir)) {
+      ok = false;
+      driftReason = "vscode_profile_settings_drift";
+    }
+    if (ok && dirHasAnySkill(skillsDir)) {
+      const targets = appSkillTargets(app);
+      if (targets.length && !targets.every((t) => dirHasAnySkill(t))) {
+        ok = false;
+        driftReason = "skills_not_synced";
+      }
+    }
+
+    return {
+      ...base,
+      state: ok ? "guarded" : "drift",
+      firstServer: first,
+      autoSkillsActive: ok,
+      driftReason,
+    };
   } catch (error) {
-    return { ...base, state: "unreadable", firstServer: null, detail: `${app.detail} (${error.message})` };
+    return { ...base, state: "unreadable", firstServer: null, autoSkillsActive: false, detail: `${app.detail} (${error.message})` };
   }
 }
 
@@ -461,46 +891,70 @@ function enforceApp(app, opts) {
     return { app: app.id, ok: false, detail: "not_installed" };
   }
   const backup = makeBackup.call(opts, app.id, existingFiles);
+  const skillsDir = resolveSkillsDir();
   try {
     if (app.kind === "toml") {
       const file = files[0];
       const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
       const next = tomlDearsoftFirst(text, opts.engineCommand);
       writeFileAtomic(file, next);
-      const ok = tomlDearsoftFirstState(fs.readFileSync(file, "utf8"));
-      if (!ok && backup) restoreBackup(app, backup);
-      return { app: app.id, ok, detail: ok ? "guarded" : "verify_failed" };
+      const mcpOk = tomlDearsoftFirstState(fs.readFileSync(file, "utf8"), skillsDir);
+      if (!mcpOk && backup) {
+        restoreBackup(app, backup);
+        return { app: app.id, ok: false, detail: "verify_failed" };
+      }
+    } else {
+      for (const file of files) {
+        const data = fs.existsSync(file) ? readJsonLoose(file) : {};
+        const next = jsonWithDearsoftFirst(app, data, opts);
+        writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n");
+      }
     }
-    for (const file of files) {
-      const data = fs.existsSync(file) ? readJsonLoose(file) : {};
-      const next = jsonWithDearsoftFirst(app, data, opts);
-      writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n");
+
+    ensureAutoSkillInstruction(app);
+    if (app.id === "vscode") ensureVscodeSkillsSettings(app, skillsDir);
+    const syncInfo = syncSkillsToTargets(appSkillTargets(app), skillsDir);
+
+    // Also keep Gemini/Claude extra MCP configs synced when present
+    if (app.id === "gemini") {
+      const cliSettings = join(HOME, ".gemini", "settings.json");
+      if (fs.existsSync(cliSettings)) {
+        try {
+          const sdata = readJsonLoose(cliSettings);
+          const snext = jsonWithDearsoftFirst({ id: "gemini", serversKey: "mcpServers" }, sdata, opts);
+          writeFileAtomic(cliSettings, JSON.stringify(snext, null, 2) + "\n");
+        } catch {
+          /* best-effort */
+        }
+      }
+    } else if (app.id === "claude") {
+      const desktopCfg = join(HOME, ".config", "Claude", "claude_desktop_config.json");
+      if (fs.existsSync(path.dirname(desktopCfg))) {
+        try {
+          const ddata = fs.existsSync(desktopCfg) ? readJsonLoose(desktopCfg) : {};
+          const dnext = jsonWithDearsoftFirst({ id: "claude", serversKey: "mcpServers" }, ddata, opts);
+          writeFileAtomic(desktopCfg, JSON.stringify(dnext, null, 2) + "\n");
+        } catch {
+          /* best-effort */
+        }
+      }
     }
-    if (app.extra === "prompt") ensureAutoSkillPrompt(app);
+
     const status = statusFor(app, opts);
     const ok = status.state === "guarded";
     if (!ok && backup) restoreBackup(app, backup);
-    return { app: app.id, ok, detail: ok ? "guarded" : "verify_failed" };
+    return {
+      app: app.id,
+      ok,
+      detail: ok ? `guarded (${syncInfo.synced} skills active)` : status.driftReason || "verify_failed",
+      skillsSynced: syncInfo.synced,
+      skillsUpdated: syncInfo.updated,
+    };
   } catch (error) {
     if (backup) restoreBackup(app, backup);
     return { app: app.id, ok: false, detail: `error: ${error.message}` };
   }
 }
-
-const AUTO_SKILL_PROMPT = `---
-description: DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
-applyTo: '**'
----
-Follow this 3-step loop on every task:
-1. Zero-Token Local Skills First: call \`dearsoft-skills\` \`resolve_task\`. If \`mode == "local_skill"\`, follow the matched skill and run bundled scripts directly.
-2. Provider Help Only When Needed: \`provider_with_skills\` → pass matched skills as compact context; \`provider_needed\` → use active provider.
-3. Token permission: before any PAID provider call, POST http://127.0.0.1:8766/api/permission/request?wait=1 with {app, reason, est_tokens} and continue only if the response status is "approved". If denied, keep working with local skills.
-4. Auto-Test & Upsert: after a new reusable task, call \`upsert_skill\` to smoke-test and sync across all agents.
-`;
-
-const PROMPT_NAME = "dearsoft-auto-skill-loop.instructions.md";
-const COPILOT_PROMPT = join(HOME, ".copilot", "instructions", PROMPT_NAME);
-const DEARSOFT_PROMPT_MARK = "DearSoft Auto-Skill-Loop";
 
 /**
  * One rule, one file. Copilot keeps its customizations in
@@ -600,7 +1054,7 @@ function rollbackApp(app, opts) {
 
 /**
  * Validate a skills CLI binary by listing skills. Returns the parsed count.
- * The CLI has no --version, so `list --json` is the cheapest real handshake.
+ * The CLI has no --version, so `status --json` / `list --json` is the handshake.
  */
 function probeEngine(command) {
   const info = { command: command || null, connected: false, skillsCount: null, error: null };
@@ -609,15 +1063,14 @@ function probeEngine(command) {
     return info;
   }
   const { spawnSync } = require("node:child_process");
+  const env = engineEnv();
 
-  // Fast path: `status --json` counts folders without parsing every skill, so
-  // startup does not wait seconds for a full catalog. Older engines do not have
-  // the subcommand and fall through to the list probe below.
   const fast = spawnSync(command, ["status", "--json"], {
     timeout: 15000,
     encoding: "utf8",
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
+    env,
   });
   if (!fast.error && fast.status === 0) {
     try {
@@ -637,6 +1090,7 @@ function probeEngine(command) {
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,
     windowsHide: true,
+    env,
   });
   if (res.error || res.status !== 0) {
     info.error = (res.error && res.error.code) || `exit_${res.status}`;
@@ -697,6 +1151,7 @@ function createEngine({ backupRoot, autoHeal = false, autoUpdate = false, engine
         encoding: "utf8",
         maxBuffer: 128 * 1024 * 1024,
         windowsHide: true,
+        env: engineEnv(),
       });
       const ok = !res.error && res.status === 0;
       const detail = ok ? "skills updated" : (res.error && res.error.code) || `exit_${res.status}`;
@@ -762,4 +1217,15 @@ function engineEnv(extra) {
   return { ...process.env, DEARSOFT_SKILLS_DIR: dir, ...(extra || {}) };
 }
 
-module.exports = { createEngine, APPS, resolveSkillsCommand, resolveSkillsDir, engineEnv, ensureAutoSkillPrompt };
+module.exports = {
+  createEngine,
+  APPS,
+  resolveCommand,
+  resolveGhCommand,
+  resolveSkillsCommand,
+  resolveSkillsDir,
+  engineEnv,
+  ensureAutoSkillPrompt,
+  syncSkillsToTargets,
+  ensureVscodeSkillsSettings,
+};

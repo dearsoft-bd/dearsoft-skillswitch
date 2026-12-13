@@ -32,10 +32,10 @@ const els = {
   configurationProfileImport: document.getElementById("configurationProfileImport"),
   configurationProfileList: document.getElementById("configurationProfileList"),
   ghStatus: document.getElementById("ghStatus"),
-  ghCliBadge: document.getElementById("ghCliBadge"),
-  ghDetect: document.getElementById("ghDetect"),
+  ghGuide: document.getElementById("ghGuide"),
   ghToken: document.getElementById("ghToken"),
   ghConnect: document.getElementById("ghConnect"),
+  ghDetectCli: document.getElementById("ghDetectCli"),
   ghDisconnect: document.getElementById("ghDisconnect"),
   ghOpen: document.getElementById("ghOpen"),
   importUrl: document.getElementById("importUrl"),
@@ -51,6 +51,7 @@ const els = {
   restoreAll: document.getElementById("restoreAll"),
   uninstall: document.getElementById("uninstall"),
   skillsDir: document.getElementById("skillsDir"),
+  autoStart: document.getElementById("autoStart"),
   autoHeal: document.getElementById("autoHeal"),
   enforceAll: document.getElementById("enforceAll"),
   openSkills: document.getElementById("openSkills"),
@@ -90,6 +91,15 @@ function renderSummary(apps) {
   `;
 }
 
+const DRIFT_REASON = {
+  mcp_not_first: "dearsoft-skills MCP is not first",
+  mcp_or_skills_dir_drift: "MCP order or skills path drifted",
+  skills_dir_mismatch: "DEARSOFT_SKILLS_DIR points elsewhere",
+  missing_auto_skill_rule: "Auto-skill instruction rule missing",
+  vscode_profile_settings_drift: "VS Code profile skill locations missing",
+  skills_not_synced: "Skills folder not synced",
+};
+
 function renderApps(snapshot) {
   els.apps.innerHTML = snapshot.apps
     .map((app) => {
@@ -99,6 +109,12 @@ function renderApps(snapshot) {
       if (canFix) actions.push(`<button class="primary" data-fix="${esc(app.id)}">${state === "not_configured" ? "Connect" : "Fix now"}</button>`);
       if (app.backup) actions.push(`<button data-restore="${esc(app.id)}" title="Restore the newest backup">Restore</button>`);
       if (app.exists) actions.push(`<button class="ghost" data-open="${esc(app.id)}" title="Show config file">Open</button>`);
+      const statusHint =
+        state === "guarded" && app.autoSkillsActive
+          ? " · Auto-skills active"
+          : state === "drift" && app.driftReason
+            ? ` · ${DRIFT_REASON[app.driftReason] || app.driftReason}`
+            : "";
       return `
         <article class="card" data-app="${esc(app.id)}">
           <span class="state-dot ${esc(state)}"></span>
@@ -107,7 +123,7 @@ function renderApps(snapshot) {
               <h3>${esc(app.label)}</h3>
               <span class="pill ${esc(state)}">${esc(STATE_LABEL[state] || state)}</span>
             </div>
-            <div class="card-sub" title="${esc(app.path)}">${esc(shortPath(app.path, snapshot.platform))}</div>
+            <div class="card-sub" title="${esc(app.path)}">${esc(shortPath(app.path, snapshot.platform))}${esc(statusHint)}</div>
           </div>
           <div class="card-actions">${actions.join("")}</div>
         </article>`;
@@ -189,9 +205,45 @@ function renderGithub(state) {
   const sourceLine = source.repo
     ? `<div class="gh-source">Skills source: <a href="#" data-url="https://github.com/${esc(source.repo)}">${esc(source.repo)}</a> · ${esc(last)}</div>`
     : "";
+  const cmds = state.authCommands || {
+    install: "sudo apt install gh",
+    login: "gh auth login --web -h github.com -s repo,read:org",
+    status: "gh auth status",
+  };
   els.ghStatus.innerHTML = (state.connected
     ? `Connected as <strong>${esc(state.login)}</strong> · ${state.method === "gh" ? "GitHub CLI" : "token"} · <a href="#" data-url="${esc(state.profileUrl)}">profile</a>`
-    : `Not connected. Paste a token below, or sign in with <code>gh auth login</code>.`) + sourceLine;
+    : `Not connected. Sign in from Terminal using the command below, or paste a personal access token.`) + sourceLine;
+
+  if (els.ghGuide) {
+    const cliBadge = state.ghInstalled
+      ? state.ghCliLogin
+        ? `<span class="gh-badge ok">gh CLI signed in (${esc(state.ghCliLogin)})</span>`
+        : `<span class="gh-badge warn">gh CLI found · sign in via terminal</span>`
+      : `<span class="gh-badge warn">gh CLI not installed</span>`;
+    els.ghGuide.innerHTML = `
+      <div class="gh-guide-head">
+        <strong>Terminal GitHub Auth Instructions</strong>
+        ${cliBadge}
+      </div>
+      <div class="gh-guide-steps">
+        ${state.ghInstalled ? "" : `
+        <div class="gh-cmd-row">
+          <span class="gh-cmd-label">1. Install gh CLI</span>
+          <code class="gh-cmd-code">${esc(cmds.install)}</code>
+          <button class="ghost small" data-copy="${esc(cmds.install)}">Copy</button>
+        </div>`}
+        <div class="gh-cmd-row">
+          <span class="gh-cmd-label">${state.ghInstalled ? "1. Terminal login" : "2. Terminal login"}</span>
+          <code class="gh-cmd-code">${esc(cmds.login)}</code>
+          <button class="ghost small" data-copy="${esc(cmds.login)}">Copy</button>
+        </div>
+        <div class="gh-cmd-row">
+          <span class="gh-cmd-label">${state.ghInstalled ? "2. Verify status" : "3. Verify status"}</span>
+          <code class="gh-cmd-code">${esc(cmds.status)}</code>
+          <button class="ghost small" data-copy="${esc(cmds.status)}">Copy</button>
+        </div>
+      </div>`;
+  }
 }
 
 function renderProviders(providers) {
@@ -320,6 +372,7 @@ function render(snapshot) {
       : "";
   els.connectEngine.textContent = eng.connected ? "Change engine" : "Connect engine";
   els.skillsDir.textContent = shortPath(eng.skillsDir, snapshot.platform);
+  if (els.autoStart) els.autoStart.checked = Boolean(snapshot.autoStart);
   els.autoHeal.checked = Boolean(snapshot.autoHeal);
   els.autoUpdate.checked = Boolean(snapshot.autoUpdate);
   els.tokenGate.checked = Boolean(snapshot.permissions && snapshot.permissions.enabled);
@@ -371,7 +424,14 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button");
   if (!target || busy) return;
-  const { fix, restore, open, approve, deny, ptest, pdocs, savekey, profileTest, profileEdit, profileDuplicate, profileDelete, configActivate, configDelete } = target.dataset;
+  const { fix, restore, open, approve, deny, ptest, pdocs, savekey, copy, profileTest, profileEdit, profileDuplicate, profileDelete, configActivate, configDelete } = target.dataset;
+  if (copy) {
+    await window.skillSwitch.copyText(copy);
+    const previous = target.textContent;
+    target.textContent = "Copied";
+    setTimeout(() => { target.textContent = previous; }, 1200);
+    return;
+  }
   if (profileTest) {
     target.disabled = true;
     const result = await window.skillSwitch.testProviderProfile(profileTest);
@@ -689,6 +749,13 @@ els.selfCheck.addEventListener("click", async () => {
   }
 });
 
+if (els.autoStart) {
+  els.autoStart.addEventListener("change", async () => {
+    const snapshot = await window.skillSwitch.setAutoStart(els.autoStart.checked);
+    render(snapshot);
+  });
+}
+
 els.autoHeal.addEventListener("change", async () => {
   const snapshot = await window.skillSwitch.setAutoHeal(els.autoHeal.checked);
   render(snapshot);
@@ -763,40 +830,18 @@ els.ghConnect.addEventListener("click", async () => {
   renderGithub(await window.skillSwitch.githubState());
 });
 
-els.ghDisconnect.addEventListener("click", async () => {
-  await window.skillSwitch.githubDisconnect();
+els.ghDetectCli.addEventListener("click", async () => {
+  const res = await window.skillSwitch.githubConnect("");
+  if (!res.ok) {
+    els.ghStatus.textContent = `CLI check: ${res.detail || "not signed in"}`;
+    return;
+  }
   renderGithub(await window.skillSwitch.githubState());
 });
 
-els.ghDetect.addEventListener("click", async () => {
-  els.ghDetect.disabled = true;
-  els.ghDetect.textContent = "Checking…";
-  try {
-    const result = await window.skillSwitch.githubConnect("");
-    if (!result.ok) {
-      els.ghStatus.textContent = `GitHub CLI sign-in not found: ${result.detail || "run the terminal login command above"}`;
-      return;
-    }
-    renderGithub(await window.skillSwitch.githubState());
-  } finally {
-    els.ghDetect.disabled = false;
-    els.ghDetect.textContent = "Detect CLI login";
-  }
-});
-
-document.querySelectorAll("[data-copy-gh]").forEach((button) => {
-  button.addEventListener("click", async () => {
-    const command = button.dataset.copyGh === "login"
-      ? "gh auth login --web -h github.com -s repo,read:org"
-      : "gh auth status";
-    try {
-      await window.skillSwitch.copyGithubCommand(command);
-      button.textContent = "Copied";
-      setTimeout(() => { button.textContent = "Copy"; }, 1400);
-    } catch {
-      els.ghStatus.textContent = "Could not copy command. Select and copy it from the instruction above.";
-    }
-  });
+els.ghDisconnect.addEventListener("click", async () => {
+  await window.skillSwitch.githubDisconnect();
+  renderGithub(await window.skillSwitch.githubState());
 });
 
 els.ghOpen.addEventListener("click", () => window.skillSwitch.openUrl("https://github.com/dearsoft-bd"));

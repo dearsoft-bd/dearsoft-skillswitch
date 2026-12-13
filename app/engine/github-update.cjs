@@ -15,12 +15,14 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
-const { engineEnv, resolveSkillsDir } = require("./core.cjs");
+const { engineEnv, resolveSkillsDir, resolveGhCommand } = require("./core.cjs");
 
 const DEFAULT_REPO = "dearsoft-bd/dearsoft-skills-private";
 
 async function hasGh() {
-  const res = await run("gh", ["auth", "status"]);
+  const gh = resolveGhCommand();
+  if (!gh) return false;
+  const res = await run(gh, ["auth", "status"]);
   return res.ok;
 }
 
@@ -105,8 +107,9 @@ async function updateSkillsFromGithub({ repo = DEFAULT_REPO, ref = "main", token
   try {
     progress("Checking GitHub…");
     if (await hasGh()) {
+      const gh = resolveGhCommand();
       progress("Downloading from GitHub…");
-      const res = await runToFile("gh", ["api", `repos/${repo}/tarball/${ref}`], tarball);
+      const res = await runToFile(gh, ["api", `repos/${repo}/tarball/${ref}`], tarball);
       if (!res.ok || !fs.existsSync(tarball) || fs.statSync(tarball).size === 0) {
         return { ok: false, detail: res.stderr || "download failed" };
       }

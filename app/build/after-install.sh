@@ -112,4 +112,20 @@ fi
 
 repair_all_homes
 
+mkdir -p /etc/xdg/autostart 2>/dev/null || true
+cat > /etc/xdg/autostart/dearsoft-skillswitch.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DearSoft SkillSwitch
+Comment=Keep DearSoft zero-token skills active across all AI apps on startup
+Exec="/opt/${sanitizedProductName}/${executable}" --hidden
+Icon=${executable}
+StartupNotify=false
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true
+EOF
+chmod 0644 /etc/xdg/autostart/dearsoft-skillswitch.desktop 2>/dev/null || true
+
 exit 0
