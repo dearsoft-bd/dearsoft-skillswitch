@@ -1,6 +1,6 @@
 {
   "name": "dearsoft-skillswitch",
-  "productName": "DearSoft SkillSwitch",
+  "productName": "DearSoft Skill Switch",
   "version": "1.8.0",
   "private": true,
   "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "com.dearsoft.skillswitch",
-    "productName": "DearSoft SkillSwitch",
+      "productName": "DearSoft Skill Switch",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -70,20 +70,20 @@
         "portable"
       ],
       "icon": "build/icon.ico",
-      "artifactName": "DearSoft-SkillSwitch-Portable-${version}-${arch}.${ext}"
+      "artifactName": "DearSoft-Skill-Switch-Portable-${version}-${arch}.${ext}"
     },
     "mac": {
       "target": ["dmg", "zip"],
       "category": "public.app-category.utilities",
       "icon": "build/icon.icns",
-      "artifactName": "DearSoft-SkillSwitch-${version}-${arch}.${ext}"
+      "artifactName": "DearSoft-Skill-Switch-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "shortcutName": "DearSoft SkillSwitch",
-      "artifactName": "DearSoft-SkillSwitch-Setup-${version}-${arch}.${ext}"
+      "shortcutName": "DearSoft Skill Switch",
+      "artifactName": "DearSoft-Skill-Switch-Setup-${version}-${arch}.${ext}"
     },
     "extraResources": [
       {

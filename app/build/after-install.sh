@@ -117,7 +117,7 @@ cat > /etc/xdg/autostart/dearsoft-skillswitch.desktop <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=DearSoft SkillSwitch
+Name=DearSoft Skill Switch
 Comment=Keep DearSoft zero-token skills active across all AI apps on startup
 Exec="/opt/${sanitizedProductName}/${executable}" --hidden
 Icon=${executable}

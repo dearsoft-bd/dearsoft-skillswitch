@@ -879,7 +879,7 @@ els.restoreAll.addEventListener("click", async () => {
 });
 
 els.uninstall.addEventListener("click", async () => {
-  if (!window.confirm("Restore configs and uninstall DearSoft SkillSwitch?")) return;
+  if (!window.confirm("Restore configs and uninstall DearSoft Skill Switch?")) return;
   const res = await window.skillSwitch.uninstall();
   if (res.ok) return;
   window.alert(`Uninstall manually:\n\n${res.detail}\n\nTip: run "Restore all configs" first so your AI tools keep their original settings.`);

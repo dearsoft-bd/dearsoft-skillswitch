@@ -205,7 +205,7 @@ function refreshTrayMenu() {
   if (!tray) return;
   const statuses = engine ? engine.snapshot().apps : [];
   const guarded = statuses.filter((s) => s.state === "guarded").length;
-  tray.setToolTip(`DearSoft SkillSwitch - ${guarded}/${statuses.length} guarded`);
+  tray.setToolTip(`DearSoft Skill Switch - ${guarded}/${statuses.length} guarded`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Guarded: ${guarded}/${statuses.length}`, enabled: false },
@@ -258,7 +258,7 @@ function createWindow() {
     height: 720,
     minWidth: 760,
     minHeight: 560,
-    title: "DearSoft SkillSwitch",
+    title: "DearSoft Skill Switch",
     backgroundColor: "#0b1020",
     icon: ICON,
     autoHideMenuBar: true,
@@ -834,7 +834,7 @@ function registerIpc() {
       } catch {
         /* fall through to the manual instructions */
       }
-      return { ok: false, action: "manual", detail: "Settings > Apps > DearSoft SkillSwitch > Uninstall" };
+      return { ok: false, action: "manual", detail: "Settings > Apps > DearSoft Skill Switch > Uninstall" };
     }
     return { ok: false, action: "manual", detail: "sudo apt remove dearpsoft-skillswitch" };
   });
