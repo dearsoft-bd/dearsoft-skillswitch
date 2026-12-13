@@ -110,6 +110,7 @@ class AuthVault:
     def __init__(self, vault_dir: Path = VAULT_DIR) -> None:
         self.dir = vault_dir
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.fallback_path = self.dir / "vault.enc"
         self._keyring = _try_keyring()
         self._sessions: Dict[str, Session] = {}
         self._fallback_key: Optional[bytes] = None
@@ -122,9 +123,9 @@ class AuthVault:
         return "keyring" if self._keyring else "encrypted-file"
 
     def _load_fallback(self) -> None:
-        if FALLBACK_VAULT.exists():
+        if self.fallback_path.exists():
             try:
-                blob = FALLBACK_VAULT.read_bytes()
+                blob = self.fallback_path.read_bytes()
                 # key is derived from machine + user until a passphrase unlock sets one
                 self._fallback = json.loads(blob.decode()) if blob[:1] == b"{" else {}
             except Exception:
@@ -135,8 +136,8 @@ class AuthVault:
         self._fallback_key = hashlib.scrypt(
             passphrase.encode(), salt=b"dearsoft-skillswitch", n=2**14, r=8, p=1, dklen=32
         )
-        if FALLBACK_VAULT.exists():
-            blob = FALLBACK_VAULT.read_bytes()
+        if self.fallback_path.exists():
+            blob = self.fallback_path.read_bytes()
             if blob[:4] in (b"GCM1", b"HMAC"):
                 self._fallback = json.loads(Crypto.decrypt(self._fallback_key, blob).decode())
 
@@ -144,8 +145,8 @@ class AuthVault:
         if self._fallback_key is None:
             return
         blob = Crypto.encrypt(self._fallback_key, json.dumps(self._fallback).encode())
-        FALLBACK_VAULT.write_bytes(blob)
-        os.chmod(FALLBACK_VAULT, 0o600)
+        self.fallback_path.write_bytes(blob)
+        os.chmod(self.fallback_path, 0o600)
 
     def set_secret(self, ref: str, value: str) -> None:
         if self._keyring:

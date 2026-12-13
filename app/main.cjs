@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Notification, safeStorage } = require("electron");
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Notification, safeStorage, clipboard } = require("electron");
 const { createPermissionBroker } = require("./engine/permissions.cjs");
 const { engineEnv } = require("./engine/core.cjs");
 const { PROVIDERS, testProvider } = require("./engine/providers.cjs");
@@ -32,6 +32,7 @@ let detector = null;
 let selfTimer = null;
 let lastDetect = null;
 let lastSelfCheck = null;
+let providerStoreSession = null;
 const activity = [];
 
 const detectStateFile = () => path.join(app.getPath("userData"), "auto-detect.json");
@@ -46,8 +47,8 @@ function loadSettings() {
 
 function encryptKey(raw) {
   if (!raw) return null;
-  if (safeStorage.isEncryptionAvailable()) return "enc:" + safeStorage.encryptString(raw).toString("base64");
-  return "plain:" + Buffer.from(raw, "utf8").toString("base64");
+  if (!safeStorage.isEncryptionAvailable()) return null;
+  return "enc:" + safeStorage.encryptString(raw).toString("base64");
 }
 
 function decryptKey(stored) {
@@ -59,6 +60,29 @@ function decryptKey(stored) {
     return "";
   }
   return "";
+}
+
+async function providerStoreRequest(route, options = {}) {
+  if (!providerStoreSession && route !== "/api/auth/login") return { ok: false, error: "not_connected" };
+  const headers = { Accept: "application/json" };
+  if (providerStoreSession) headers.Authorization = `Bearer ${providerStoreSession}`;
+  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  let response;
+  try {
+    response = await fetch(`http://127.0.0.1:8765${route}`, {
+      method: options.method || "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (error) {
+    return { ok: false, error: error.name === "TimeoutError" ? "daemon_timeout" : "daemon_unavailable" };
+  }
+  let payload = {};
+  try { payload = await response.json(); } catch { /* handled below */ }
+  if (response.status === 401 && route !== "/api/auth/login") providerStoreSession = null;
+  if (!response.ok) return { ok: false, error: payload.error || `http_${response.status}` };
+  return { ok: true, data: payload };
 }
 
 const GITHUB_REPO = "https://github.com/dearsoft-bd/dearsoft-skills-engine";
@@ -114,6 +138,20 @@ function resolveCliForImport() {
 function providerSnapshot() {
   const settings = loadSettings();
   const saved = settings.providers || {};
+  let migrated = false;
+  if (safeStorage.isEncryptionAvailable()) {
+    for (const entry of Object.values(saved)) {
+      if (entry && typeof entry.keyEnc === "string" && entry.keyEnc.startsWith("plain:")) {
+        const legacyKey = decryptKey(entry.keyEnc);
+        const encrypted = legacyKey ? encryptKey(legacyKey) : null;
+        if (encrypted) {
+          entry.keyEnc = encrypted;
+          migrated = true;
+        }
+      }
+    }
+    if (migrated) saveSettings(settings);
+  }
   return PROVIDERS.map((p) => ({
     id: p.id,
     label: p.label,
@@ -129,8 +167,10 @@ function saveSettings(next) {
   try {
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
     fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2) + "\n");
+    return true;
   } catch {
     /* settings are best-effort */
+    return false;
   }
 }
 
@@ -478,7 +518,137 @@ function registerIpc() {
   });
   ipcMain.handle("ss:version", () => app.getVersion());
   ipcMain.handle("ss:providers", () => providerSnapshot());
+  ipcMain.handle("ss:providerStoreStatus", () => ({ connected: Boolean(providerStoreSession) }));
+  ipcMain.handle("ss:providerStoreLogin", async (_e, profile, secret) => {
+    const cleanProfile = String(profile || "").trim();
+    const cleanSecret = String(secret || "");
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(cleanProfile) || !cleanSecret || cleanSecret.length > 4096) {
+      return { ok: false, error: "profile_and_secret_required" };
+    }
+    const result = await providerStoreRequest("/api/auth/login", {
+      method: "POST", body: { profile: cleanProfile, secret: cleanSecret },
+    });
+    if (!result.ok) return result;
+    providerStoreSession = result.data.token;
+    return { ok: true, profile: result.data.profile, expiresAt: result.data.expires_at };
+  });
+  ipcMain.handle("ss:providerStoreLogout", async () => {
+    await providerStoreRequest("/api/auth/logout", { method: "POST", body: {} });
+    providerStoreSession = null;
+    return { ok: true };
+  });
+  ipcMain.handle("ss:providerProfiles", async () => providerStoreRequest("/api/providers"));
+  ipcMain.handle("ss:saveProviderProfile", async (_e, profile) => {
+    if (!profile || typeof profile !== "object") return { ok: false, error: "invalid_profile" };
+    return providerStoreRequest("/api/providers", { method: "POST", body: profile });
+  });
+  ipcMain.handle("ss:deleteProviderProfile", async (_e, id) => {
+    const cleanId = String(id || "");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(cleanId)) return { ok: false, error: "invalid_provider_id" };
+    return providerStoreRequest(`/api/providers/${encodeURIComponent(cleanId)}`, { method: "DELETE" });
+  });
+  ipcMain.handle("ss:testProviderProfile", async (_e, id) => {
+    const cleanId = String(id || "");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(cleanId)) return { ok: false, error: "invalid_provider_id" };
+    return providerStoreRequest(`/api/providers/${encodeURIComponent(cleanId)}/test`);
+  });
+  ipcMain.handle("ss:exportProviderProfiles", async () => {
+    const result = await providerStoreRequest("/api/providers/export");
+    if (!result.ok) return result;
+    const picked = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: "Export provider profiles",
+      defaultPath: "dearsoft-provider-profiles.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, error: "canceled" };
+    try {
+      fs.writeFileSync(picked.filePath, JSON.stringify(result.data, null, 2) + "\n", { mode: 0o600 });
+      return { ok: true, filePath: picked.filePath };
+    } catch {
+      return { ok: false, error: "export_failed" };
+    }
+  });
+  ipcMain.handle("ss:importProviderProfiles", async () => {
+    const picked = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: "Import provider profiles",
+      properties: ["openFile"],
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { ok: false, error: "canceled" };
+    try {
+      const stat = fs.statSync(picked.filePaths[0]);
+      if (stat.size > 1024 * 1024) return { ok: false, error: "file_too_large" };
+      const data = JSON.parse(fs.readFileSync(picked.filePaths[0], "utf8"));
+      if (data.schema_version !== 1 || !Array.isArray(data.providers) || data.secrets_included !== false) {
+        return { ok: false, error: "invalid_export_format" };
+      }
+      return providerStoreRequest("/api/providers/import", { method: "POST", body: { providers: data.providers } });
+    } catch {
+      return { ok: false, error: "invalid_export_file" };
+    }
+  });
+  ipcMain.handle("ss:configurationProfiles", async () => providerStoreRequest("/api/config/profiles"));
+  ipcMain.handle("ss:createConfigurationProfile", async (_e, name) => {
+    const displayName = String(name || "").trim();
+    if (!displayName || displayName.length > 100) return { ok: false, error: "profile_name_required" };
+    return providerStoreRequest("/api/config/profiles", { method: "POST", body: { display_name: displayName } });
+  });
+  ipcMain.handle("ss:activateConfigurationProfile", async (_e, id) => {
+    const cleanId = String(id || "");
+    if (!/^config-[a-f0-9]{16}$/.test(cleanId)) return { ok: false, error: "invalid_profile_id" };
+    return providerStoreRequest(`/api/config/profiles/${encodeURIComponent(cleanId)}/activate`, { method: "PUT" });
+  });
+  ipcMain.handle("ss:deleteConfigurationProfile", async (_e, id) => {
+    const cleanId = String(id || "");
+    if (!/^config-[a-f0-9]{16}$/.test(cleanId)) return { ok: false, error: "invalid_profile_id" };
+    return providerStoreRequest(`/api/config/profiles/${encodeURIComponent(cleanId)}`, { method: "DELETE" });
+  });
+  ipcMain.handle("ss:exportConfigurationProfiles", async () => {
+    const result = await providerStoreRequest("/api/config/profiles/export");
+    if (!result.ok) return result;
+    const picked = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: "Export configuration snapshots",
+      defaultPath: "dearsoft-configuration-snapshots.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, error: "canceled" };
+    try {
+      fs.writeFileSync(picked.filePath, JSON.stringify(result.data, null, 2) + "\n", { mode: 0o600 });
+      fs.chmodSync(picked.filePath, 0o600);
+      return { ok: true, filePath: picked.filePath };
+    } catch {
+      return { ok: false, error: "export_failed" };
+    }
+  });
+  ipcMain.handle("ss:importConfigurationProfiles", async () => {
+    const picked = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: "Import configuration snapshots",
+      properties: ["openFile"],
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { ok: false, error: "canceled" };
+    try {
+      const stat = fs.statSync(picked.filePaths[0]);
+      if (stat.size > 1024 * 1024) return { ok: false, error: "file_too_large" };
+      const data = JSON.parse(fs.readFileSync(picked.filePaths[0], "utf8"));
+      if (data.schema_version !== 1 || data.secrets_included !== false || !Array.isArray(data.profiles)) {
+        return { ok: false, error: "invalid_export_format" };
+      }
+      return providerStoreRequest("/api/config/profiles/import", { method: "POST", body: data });
+    } catch {
+      return { ok: false, error: "invalid_export_file" };
+    }
+  });
   ipcMain.handle("ss:githubState", () => githubSnapshot());
+  ipcMain.handle("ss:copyGithubCommand", (_e, command) => {
+    const allowed = new Set([
+      "gh auth login --web -h github.com -s repo,read:org",
+      "gh auth status",
+    ]);
+    if (!allowed.has(command)) return { ok: false };
+    clipboard.writeText(command);
+    return { ok: true };
+  });
   ipcMain.handle("ss:githubConnect", async (_e, token) => {
     const clean = String(token || "").trim();
     if (clean) {
@@ -540,12 +710,16 @@ function registerIpc() {
     }
   });
   ipcMain.handle("ss:setProviderKey", (_e, id, key) => {
+    const clean = String(key || "").trim();
+    if (!clean) return { ok: false, error: "api_key_required" };
+    const keyEnc = encryptKey(clean);
+    if (!keyEnc) return { ok: false, error: "secure_storage_unavailable" };
     const settings = loadSettings();
     settings.providers = settings.providers || {};
-    settings.providers[id] = { ...(settings.providers[id] || {}), keyEnc: encryptKey(String(key || "").trim()) };
-    saveSettings(settings);
+    settings.providers[id] = { ...(settings.providers[id] || {}), keyEnc };
+    if (!saveSettings(settings)) return { ok: false, error: "settings_write_failed" };
     pushEvent({ type: "provider_key", ok: true, detail: `key saved for ${id}`, at: new Date().toISOString() });
-    return providerSnapshot();
+    return { ok: true, providers: providerSnapshot() };
   });
   ipcMain.handle("ss:testProvider", async (_e, id, inlineKey) => {
     const provider = PROVIDERS.find((p) => p.id === id);

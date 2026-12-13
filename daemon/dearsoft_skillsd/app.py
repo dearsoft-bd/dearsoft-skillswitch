@@ -200,6 +200,14 @@ class Daemon:
                     return {}
                 return json.loads(self.rfile.read(n) or b"{}")
 
+            @staticmethod
+            def _public_provider(provider: Dict[str, Any], include_key_ref: bool = True) -> Dict[str, Any]:
+                public = dict(provider)
+                if not include_key_ref:
+                    public.pop("api_key_keyring_ref", None)
+                public["has_api_key"] = bool(provider.get("api_key_keyring_ref"))
+                return public
+
             def do_POST(self):
                 if self.path == "/api/auth/login":
                     data = self._body()
@@ -221,15 +229,85 @@ class Daemon:
                     self._send(200, daemon.rollback(self._body().get("app", "")))
                 elif self.path == "/api/providers":
                     p = self._body()
-                    if daemon._providers:
-                        daemon._providers.add(p, api_key=p.get("api_key"))
+                    try:
+                        if daemon._providers:
+                            saved = daemon._providers.add(p, api_key=p.get("api_key"))
+                            self._send(200, {"ok": True, "id": saved["id"]})
+                        else:
+                            self._send(503, {"error": "provider_store_unavailable"})
+                    except (KeyError, TypeError, ValueError) as exc:
+                        self._send(400, {"error": str(exc)})
+                elif self.path == "/api/providers/import":
+                    data = self._body()
+                    profiles = data.get("providers") if isinstance(data, dict) else None
+                    if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("secrets_included") is not False:
+                        self._send(400, {"error": "unsupported provider export format"})
+                    elif not isinstance(profiles, list) or not profiles or len(profiles) > 100:
+                        self._send(400, {"error": "providers must be a list of 1-100 profiles"})
+                    elif daemon._providers is None:
+                        self._send(503, {"error": "provider_store_unavailable"})
                     else:
-                        daemon.store.upsert_provider(p)
-                    self._send(200, {"ok": True, "id": p.get("id")})
+                        try:
+                            normalized = [daemon._providers.normalize(profile) for profile in profiles]
+                            ids = [profile["id"] for profile in normalized]
+                            if len(set(ids)) != len(ids):
+                                raise ValueError("import contains duplicate provider ids")
+                            for profile in profiles:
+                                if any(key in profile for key in ("api_key", "api_key_keyring_ref", "keyring_ref", "clear_api_key")):
+                                    raise ValueError("provider imports cannot contain credentials or key references")
+                            for profile in profiles:
+                                daemon._providers.add(profile)
+                            self._send(200, {"ok": True, "imported": len(profiles)})
+                        except (KeyError, TypeError, ValueError) as exc:
+                            self._send(400, {"error": str(exc)})
+                elif self.path == "/api/config/profiles":
+                    data = self._body()
+                    try:
+                        if not isinstance(data, dict):
+                            raise ValueError("request body must be an object")
+                        profile = daemon.store.create_configuration_profile(data.get("display_name"))
+                        self._send(200, {"ok": True, "profile": profile})
+                    except (TypeError, ValueError) as exc:
+                        self._send(400, {"error": str(exc)})
+                elif self.path == "/api/config/profiles/import":
+                    data = self._body()
+                    profiles = data.get("profiles") if isinstance(data, dict) else None
+                    if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("secrets_included") is not False:
+                        self._send(400, {"error": "unsupported configuration export format"})
+                    elif not isinstance(profiles, list) or len(profiles) > 100:
+                        self._send(400, {"error": "profiles must be a list of up to 100 entries"})
+                    elif daemon._providers is None:
+                        self._send(503, {"error": "provider_store_unavailable"})
+                    else:
+                        try:
+                            normalized_profiles = []
+                            for profile in profiles:
+                                if not isinstance(profile, dict):
+                                    raise ValueError("configuration profile must be an object")
+                                name = str(profile.get("display_name") or "").strip()
+                                providers = profile.get("providers")
+                                if not name or len(name) > 100:
+                                    raise ValueError("profile name must be 1-100 characters")
+                                if not isinstance(providers, list) or len(providers) > 100:
+                                    raise ValueError("profile providers must be a list of up to 100 entries")
+                                normalized = []
+                                for provider in providers:
+                                    if any(key in provider for key in ("api_key", "api_key_keyring_ref", "keyring_ref")):
+                                        raise ValueError("configuration exports cannot contain credentials or key references")
+                                    normalized.append(daemon._providers.normalize(provider))
+                                if len({provider["id"] for provider in normalized}) != len(normalized):
+                                    raise ValueError("configuration profile contains duplicate provider ids")
+                                normalized_profiles.append({"display_name": name, "providers": normalized})
+                            count = daemon.store.import_configuration_profiles(normalized_profiles)
+                            self._send(200, {"ok": True, "imported": count})
+                        except (KeyError, TypeError, ValueError) as exc:
+                            self._send(400, {"error": str(exc)})
                 elif self.path.startswith("/api/providers/") and self.path.endswith("/test"):
-                    pid = self.path.split("/")[3]
-                    result = daemon._providers.test(pid) if daemon._providers else {"status": "no_registry"}
-                    self._send(200, result)
+                    pid = self.path[len("/api/providers/"):-len("/test")].rstrip("/")
+                    if not pid or "/" in pid or daemon._providers is None:
+                        self._send(404, {"error": "not_found"})
+                    else:
+                        self._send(200, daemon._providers.test(pid))
                 else:
                     self._send(404, {"error": "not_found"})
 
@@ -243,7 +321,39 @@ class Daemon:
                 if self.path == "/api/providers":
                     if self._auth() is None:
                         return
-                    self._send(200, daemon.store.list_providers())
+                    self._send(200, [self._public_provider(p) for p in daemon.store.list_providers()])
+                    return
+                if self.path == "/api/providers/export":
+                    if self._auth() is None:
+                        return
+                    self._send(200, {
+                        "schema_version": 1,
+                        "providers": [self._public_provider(p, include_key_ref=False) for p in daemon.store.list_providers()],
+                        "secrets_included": False,
+                    })
+                    return
+                if self.path == "/api/config/profiles":
+                    if self._auth() is None:
+                        return
+                    self._send(200, daemon.store.list_configuration_profiles())
+                    return
+                if self.path == "/api/config/profiles/export":
+                    if self._auth() is None:
+                        return
+                    self._send(200, {
+                        "schema_version": 1,
+                        "secrets_included": False,
+                        "profiles": daemon.store.export_configuration_profiles(),
+                    })
+                    return
+                if self.path.startswith("/api/providers/") and self.path.endswith("/test"):
+                    if self._auth() is None:
+                        return
+                    pid = self.path[len("/api/providers/"):-len("/test")].rstrip("/")
+                    if not pid or "/" in pid or daemon._providers is None:
+                        self._send(404, {"error": "not_found"})
+                    else:
+                        self._send(200, daemon._providers.test(pid))
                     return
                 if self.path == "/api/health":
                     self._send(200, {"ok": True, "skills": daemon.index.skill_count})
@@ -266,6 +376,55 @@ class Daemon:
                         daemon._unsubscribe(q)
                     return
                 self._send(404, {"error": "not_found"})
+
+            def do_DELETE(self):
+                if self._auth() is None:
+                    return
+                config_prefix = "/api/config/profiles/"
+                if self.path.startswith(config_prefix):
+                    profile_id = self.path[len(config_prefix):]
+                    if not profile_id.startswith("config-") or len(profile_id) != 23 or not profile_id[7:].isalnum():
+                        self._send(404, {"error": "not_found"})
+                        return
+                    if not any(p["id"] == profile_id for p in daemon.store.list_configuration_profiles()):
+                        self._send(404, {"error": "configuration_profile_not_found"})
+                        return
+                    daemon.store.delete_configuration_profile(profile_id)
+                    self._send(200, {"ok": True, "id": profile_id})
+                    return
+                prefix = "/api/providers/"
+                if not self.path.startswith(prefix):
+                    self._send(404, {"error": "not_found"})
+                    return
+                pid = self.path[len(prefix):]
+                if not pid or "/" in pid or daemon._providers is None:
+                    self._send(404, {"error": "not_found"})
+                    return
+                if not any(provider["id"] == pid for provider in daemon.store.list_providers()):
+                    self._send(404, {"error": "provider_not_found"})
+                    return
+                daemon._providers.delete(pid)
+                self._send(200, {"ok": True, "id": pid})
+
+            def do_PUT(self):
+                if self._auth() is None:
+                    return
+                prefix = "/api/config/profiles/"
+                suffix = "/activate"
+                if not self.path.startswith(prefix) or not self.path.endswith(suffix):
+                    self._send(404, {"error": "not_found"})
+                    return
+                profile_id = self.path[len(prefix):-len(suffix)]
+                if not profile_id.startswith("config-") or len(profile_id) != 23 or not profile_id[7:].isalnum():
+                    self._send(404, {"error": "not_found"})
+                    return
+                try:
+                    self._send(200, daemon.store.activate_configuration_profile(profile_id))
+                except KeyError:
+                    self._send(404, {"error": "configuration_profile_not_found"})
+                except (TypeError, ValueError) as exc:
+                    self._send(400, {"error": str(exc)})
+
 
         httpd = ThreadingHTTPServer((HOST, PORT), Handler)
         self._httpd = httpd

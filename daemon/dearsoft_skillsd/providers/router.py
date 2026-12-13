@@ -14,6 +14,7 @@ The router never calls a paid tier unless tiers 0-3 fail AND budgets allow.
 from __future__ import annotations
 
 import time
+from urllib.parse import quote
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -115,20 +116,43 @@ class FallbackRouter:
     def _chat(self, base_url: str, task: str, prov: Optional[Dict[str, Any]] = None) -> Optional[str]:
         import json
 
-        url = base_url.rstrip("/") + "/chat/completions"
-        model = (prov or {}).get("default_model") or "local"
-        payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
-        req = urllib.request.Request(
-            url, data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
-        )
+        provider = prov or {}
+        model = provider.get("default_model") or "local"
+        protocol = provider.get("protocol", "openai-compatible")
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if protocol == "anthropic-compatible":
+            if not provider.get("default_model"):
+                return None
+            url = base_url.rstrip("/") + "/messages"
+            payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
+        elif protocol == "gemini":
+            if not provider.get("default_model"):
+                return None
+            model_id = model.removeprefix("models/")
+            url = base_url.rstrip("/") + f"/models/{quote(model_id, safe='-._')}:generateContent"
+            payload = {"contents": [{"role": "user", "parts": [{"text": task}]}], "generationConfig": {"maxOutputTokens": 512}}
+        else:
+            url = base_url.rstrip("/") + "/chat/completions"
+            payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
         if prov and prov.get("api_key_keyring_ref"):
             key = self.vault.get_secret(prov["api_key_keyring_ref"])
             if key:
-                req.add_header("Authorization", f"Bearer {key}")
+                if protocol == "anthropic-compatible":
+                    headers["x-api-key"] = key
+                    headers["anthropic-version"] = "2023-06-01"
+                elif protocol == "gemini":
+                    headers["x-goog-api-key"] = key
+                else:
+                    headers["Authorization"] = f"Bearer {key}"
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=(prov or {}).get("timeout_seconds", 60)) as resp:
                 data = json.loads(resp.read())
+            if protocol == "anthropic-compatible":
+                return "".join(part.get("text", "") for part in data.get("content", []) if part.get("type") == "text") or None
+            if protocol == "gemini":
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                return "".join(part.get("text", "") for part in parts if isinstance(part, dict)) or None
             return data["choices"][0]["message"]["content"]
         except Exception:
             return None

@@ -14,7 +14,26 @@ const els = {
   permissions: document.getElementById("permissions"),
   permissionList: document.getElementById("permissionList"),
   providerList: document.getElementById("providerList"),
+  providerStoreProfile: document.getElementById("providerStoreProfile"),
+  providerStoreSecret: document.getElementById("providerStoreSecret"),
+  providerStoreConnect: document.getElementById("providerStoreConnect"),
+  providerStoreDisconnect: document.getElementById("providerStoreDisconnect"),
+  providerStoreStatus: document.getElementById("providerStoreStatus"),
+  managedProviderTools: document.getElementById("managedProviderTools"),
+  providerStoreMessage: document.getElementById("providerStoreMessage"),
+  providerProfileForm: document.getElementById("providerProfileForm"),
+  managedProviderList: document.getElementById("managedProviderList"),
+  providerExport: document.getElementById("providerExport"),
+  providerImport: document.getElementById("providerImport"),
+  providerFormReset: document.getElementById("providerFormReset"),
+  configurationProfileName: document.getElementById("configurationProfileName"),
+  configurationProfileSave: document.getElementById("configurationProfileSave"),
+  configurationProfileExport: document.getElementById("configurationProfileExport"),
+  configurationProfileImport: document.getElementById("configurationProfileImport"),
+  configurationProfileList: document.getElementById("configurationProfileList"),
   ghStatus: document.getElementById("ghStatus"),
+  ghCliBadge: document.getElementById("ghCliBadge"),
+  ghDetect: document.getElementById("ghDetect"),
   ghToken: document.getElementById("ghToken"),
   ghConnect: document.getElementById("ghConnect"),
   ghDisconnect: document.getElementById("ghDisconnect"),
@@ -48,6 +67,8 @@ const STATE_LABEL = {
 };
 
 let busy = false;
+let managedProviders = [];
+let configurationProfiles = [];
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -156,6 +177,11 @@ const PROVIDER_STATE = {};
 
 function renderGithub(state) {
   if (!state) return;
+  if (els.ghCliBadge) {
+    const cliConnected = state.connected && state.method === "gh";
+    els.ghCliBadge.textContent = cliConnected ? `gh CLI signed in (${state.login})` : "gh CLI not connected";
+    els.ghCliBadge.classList.toggle("connected", cliConnected);
+  }
   const source = state.source || {};
   const last = source.last && source.last.at
     ? `last update ${new Date(source.last.at).toLocaleString()} — ${source.last.ok ? "ok" : source.last.detail}`
@@ -205,6 +231,68 @@ function renderProviders(providers) {
 async function loadProviders() {
   const providers = await window.skillSwitch.providers();
   renderProviders(providers);
+}
+
+function providerStoreMessage(message, isError = false) {
+  els.providerStoreMessage.textContent = message || "";
+  els.providerStoreMessage.className = isError ? "bad" : "ok";
+}
+
+function renderManagedProviders(providers) {
+  managedProviders = Array.isArray(providers) ? providers : [];
+  els.managedProviderList.innerHTML = managedProviders.length ? managedProviders.map((p) => `
+    <article class="managed-provider" data-managed-provider="${esc(p.id)}">
+      <div class="managed-provider-main">
+        <div class="managed-provider-title"><strong>${esc(p.display_name)}</strong><span class="pill ${p.enabled ? "guarded" : "not_configured"}">${p.enabled ? "Enabled" : "Disabled"}</span></div>
+        <div class="managed-provider-meta">${esc(p.base_url)} · ${esc(p.default_model || "No default model")} · ${esc(p.tier)} · priority ${esc(p.priority)}</div>
+        <div class="managed-provider-meta">${p.models?.length ? `${p.models.length} saved models` : "Model list not configured"} · ${p.has_api_key ? "API key saved" : "No API key"}</div>
+      </div>
+      <div class="managed-provider-actions"><button class="ghost" data-profile-test="${esc(p.id)}">Test</button><button class="ghost" data-profile-duplicate="${esc(p.id)}">Duplicate</button><button class="ghost" data-profile-edit="${esc(p.id)}">Edit</button><button class="danger-btn" data-profile-delete="${esc(p.id)}">Delete</button></div>
+      <div class="managed-provider-result" data-profile-result="${esc(p.id)}" role="status"></div>
+    </article>`).join("") : '<p class="empty">No provider profiles yet. Add one above.</p>';
+}
+
+function renderConfigurationProfiles(profiles) {
+  configurationProfiles = Array.isArray(profiles) ? profiles : [];
+  els.configurationProfileList.innerHTML = configurationProfiles.length ? configurationProfiles.map((p) => `
+    <article class="configuration-profile" data-configuration-profile="${esc(p.id)}">
+      <div><strong>${esc(p.display_name)}</strong><span class="snapshot-meta">${esc(p.provider_count)} provider profiles · saved ${new Date(p.updated_at * 1000).toLocaleString()}</span></div>
+      <div class="configuration-profile-actions">
+        ${p.active ? '<span class="pill guarded">Active</span>' : `<button class="primary" data-config-activate="${esc(p.id)}">Restore setup</button>`}
+        <button class="ghost" data-config-delete="${esc(p.id)}">Delete snapshot</button>
+      </div>
+    </article>`).join("") : '<p class="empty">No saved configuration snapshots yet.</p>';
+}
+
+async function loadManagedProviders() {
+  const result = await window.skillSwitch.providerProfiles();
+  if (!result.ok) {
+    if (result.error === "not_connected") setProviderStoreConnected(false);
+    else if (result.error === "invalid or expired session") setProviderStoreConnected(false, "Session expired. Connect again.");
+    else providerStoreMessage(`Could not load profiles: ${result.error}`, true);
+    return;
+  }
+  setProviderStoreConnected(true);
+  renderManagedProviders(result.data);
+  const snapshots = await window.skillSwitch.configurationProfiles();
+  if (snapshots.ok) renderConfigurationProfiles(snapshots.data);
+  else providerStoreMessage(`Could not load configuration snapshots: ${snapshots.error}`, true);
+}
+
+function setProviderStoreConnected(connected, message) {
+  els.managedProviderTools.hidden = !connected;
+  els.providerStoreDisconnect.hidden = !connected;
+  els.providerStoreConnect.disabled = connected;
+  els.providerStoreStatus.textContent = message || (connected ? "Connected to the local provider store" : "Not connected");
+  els.providerStoreStatus.className = `store-status ${connected ? "connected" : ""}`;
+}
+
+function resetProviderForm() {
+  els.providerProfileForm.reset();
+  els.providerProfileForm.elements.editing_id.value = "";
+  els.providerProfileForm.elements.idInput.readOnly = false;
+  els.providerProfileForm.elements.enabled.checked = true;
+  els.providerProfileForm.elements.priority.value = "100";
 }
 
 function describeTest(res) {
@@ -283,7 +371,104 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button");
   if (!target || busy) return;
-  const { fix, restore, open, approve, deny, ptest, pdocs, savekey } = target.dataset;
+  const { fix, restore, open, approve, deny, ptest, pdocs, savekey, profileTest, profileEdit, profileDuplicate, profileDelete, configActivate, configDelete } = target.dataset;
+  if (profileTest) {
+    target.disabled = true;
+    const result = await window.skillSwitch.testProviderProfile(profileTest);
+    const detail = result.ok
+      ? `${result.data.status}${result.data.latency_ms != null ? ` · ${result.data.latency_ms} ms` : ""}${result.data.models?.length ? ` · ${result.data.models.length} models: ${result.data.models.slice(0, 5).join(", ")}` : ""}${result.data.code ? ` · HTTP ${result.data.code}` : ""}`
+      : result.error;
+    const box = els.managedProviderList.querySelector(`[data-profile-result="${profileTest}"]`);
+    if (box) {
+      box.textContent = detail || "Connection test failed";
+      box.className = `managed-provider-result ${result.ok && result.data.status === "ready" ? "ok" : "bad"}`;
+    }
+    target.disabled = false;
+    return;
+  }
+  if (profileEdit) {
+    const provider = managedProviders.find((item) => item.id === profileEdit);
+    if (!provider) return;
+    const form = els.providerProfileForm.elements;
+    form.editing_id.value = provider.id;
+    form.idInput.value = provider.id;
+    form.idInput.readOnly = true;
+    form.display_name.value = provider.display_name;
+    form.base_url.value = provider.base_url;
+    form.protocol.value = provider.protocol;
+    form.tier.value = provider.tier;
+    form.default_model.value = provider.default_model || "";
+    form.models.value = (provider.models || []).join(", ");
+    form.enabled_apps.value = (provider.enabled_apps || []).join(", ");
+    form.api_key.value = "";
+    form.daily_budget_usd.value = provider.daily_budget_usd ?? 0;
+    form.monthly_budget_usd.value = provider.monthly_budget_usd ?? 0;
+    form.priority.value = provider.priority ?? 100;
+    form.enabled.checked = Boolean(provider.enabled);
+    els.providerProfileForm.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  if (profileDuplicate) {
+    const provider = managedProviders.find((item) => item.id === profileDuplicate);
+    if (!provider) return;
+    const id = `${provider.id.slice(0, 45)}-copy-${Date.now().toString(36)}`;
+    const profile = {
+      id,
+      display_name: `${provider.display_name} copy`.slice(0, 100),
+      protocol: provider.protocol,
+      tier: provider.tier,
+      base_url: provider.base_url,
+      default_model: provider.default_model,
+      models: provider.models || [],
+      enabled_apps: provider.enabled_apps || [],
+      timeout_seconds: provider.timeout_seconds,
+      daily_budget_usd: provider.daily_budget_usd,
+      monthly_budget_usd: provider.monthly_budget_usd,
+      priority: provider.priority,
+      enabled: provider.enabled,
+    };
+    const result = await window.skillSwitch.saveProviderProfile(profile);
+    if (!result.ok) providerStoreMessage(`Could not duplicate profile: ${result.error}`, true);
+    else {
+      providerStoreMessage("Profile duplicated without copying its API key. Enter a key on the copy if needed.");
+      await loadManagedProviders();
+    }
+    return;
+  }
+  if (profileDelete) {
+    const provider = managedProviders.find((item) => item.id === profileDelete);
+    if (!provider || !window.confirm(`Delete provider profile “${provider.display_name}” and its saved API key?`)) return;
+    const result = await window.skillSwitch.deleteProviderProfile(profileDelete);
+    if (!result.ok) providerStoreMessage(`Could not delete profile: ${result.error}`, true);
+    else {
+      providerStoreMessage("Provider profile deleted.");
+      await loadManagedProviders();
+    }
+    return;
+  }
+  if (configActivate) {
+    const snapshot = configurationProfiles.find((item) => item.id === configActivate);
+    if (!snapshot || !window.confirm(`Restore “${snapshot.display_name}”? This switches the enabled provider and model set.`)) return;
+    target.disabled = true;
+    const result = await window.skillSwitch.activateConfigurationProfile(configActivate);
+    if (!result.ok) providerStoreMessage(`Could not restore snapshot: ${result.error}`, true);
+    else {
+      providerStoreMessage(`Restored “${snapshot.display_name}”.`);
+      await loadManagedProviders();
+    }
+    return;
+  }
+  if (configDelete) {
+    const snapshot = configurationProfiles.find((item) => item.id === configDelete);
+    if (!snapshot || !window.confirm(`Delete the “${snapshot.display_name}” snapshot? Current provider settings will stay as they are.`)) return;
+    const result = await window.skillSwitch.deleteConfigurationProfile(configDelete);
+    if (!result.ok) providerStoreMessage(`Could not delete snapshot: ${result.error}`, true);
+    else {
+      providerStoreMessage("Configuration snapshot deleted.");
+      await loadManagedProviders();
+    }
+    return;
+  }
   if (ptest) {
     const input = els.providerList.querySelector(`[data-keyfor="${ptest}"]`);
     target.disabled = true;
@@ -302,8 +487,18 @@ document.addEventListener("click", async (event) => {
   if (savekey) {
     const input = els.providerList.querySelector(`[data-keyfor="${savekey}"]`);
     if (!input || !input.value.trim()) return;
-    await window.skillSwitch.setProviderKey(savekey, input.value.trim());
+    const result = await window.skillSwitch.setProviderKey(savekey, input.value.trim());
     input.value = "";
+    if (!result.ok) {
+      const box = els.providerList.querySelector(`[data-result="${savekey}"]`);
+      if (box) {
+        box.textContent = result.error === "secure_storage_unavailable"
+          ? "OS secure storage is unavailable. The key was not saved."
+          : `Key was not saved: ${result.error}`;
+        box.className = "provider-result bad";
+      }
+      return;
+    }
     await loadProviders();
     return;
   }
@@ -328,6 +523,113 @@ document.addEventListener("click", async (event) => {
     }
   }
   if (open) window.skillSwitch.openConfig(open);
+});
+
+els.providerStoreConnect.addEventListener("click", async () => {
+  els.providerStoreConnect.disabled = true;
+  els.providerStoreStatus.textContent = "Connecting…";
+  const result = await window.skillSwitch.providerStoreLogin(els.providerStoreProfile.value, els.providerStoreSecret.value);
+  els.providerStoreSecret.value = "";
+  if (!result.ok) {
+    setProviderStoreConnected(false, `Could not connect: ${result.error}`);
+    els.providerStoreConnect.disabled = false;
+    return;
+  }
+  setProviderStoreConnected(true, `Connected as ${result.profile}`);
+  providerStoreMessage("");
+  await loadManagedProviders();
+});
+
+els.providerStoreDisconnect.addEventListener("click", async () => {
+  await window.skillSwitch.providerStoreLogout();
+  renderManagedProviders([]);
+  renderConfigurationProfiles([]);
+  setProviderStoreConnected(false);
+});
+
+els.configurationProfileSave.addEventListener("click", async () => {
+  const name = els.configurationProfileName.value.trim();
+  if (!name) {
+    providerStoreMessage("Enter a name for this configuration snapshot.", true);
+    els.configurationProfileName.focus();
+    return;
+  }
+  els.configurationProfileSave.disabled = true;
+  const result = await window.skillSwitch.createConfigurationProfile(name);
+  els.configurationProfileSave.disabled = false;
+  if (!result.ok) providerStoreMessage(`Could not save snapshot: ${result.error}`, true);
+  else {
+    els.configurationProfileName.value = "";
+    providerStoreMessage(`Saved “${name}”.`);
+    await loadManagedProviders();
+  }
+});
+
+els.configurationProfileExport.addEventListener("click", async () => {
+  const result = await window.skillSwitch.exportConfigurationProfiles();
+  if (result.ok) providerStoreMessage(`Exported configuration snapshots to ${shortPath(result.filePath)}. No API keys were included.`);
+  else if (result.error !== "canceled") providerStoreMessage(`Export failed: ${result.error}`, true);
+});
+
+els.configurationProfileImport.addEventListener("click", async () => {
+  const result = await window.skillSwitch.importConfigurationProfiles();
+  if (result.ok) {
+    providerStoreMessage(`Imported ${result.data.imported} configuration snapshots. Credentials were not included.`);
+    await loadManagedProviders();
+  } else if (result.error !== "canceled") providerStoreMessage(`Import failed: ${result.error}`, true);
+});
+
+els.providerProfileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = els.providerProfileForm.elements;
+  const profile = {
+    id: form.idInput.value.trim(),
+    display_name: form.display_name.value.trim(),
+    base_url: form.base_url.value.trim(),
+    protocol: form.protocol.value,
+    tier: form.tier.value,
+    default_model: form.default_model.value.trim() || null,
+    models: form.models.value.split(",").map((value) => value.trim()).filter(Boolean),
+    enabled_apps: form.enabled_apps.value.split(",").map((value) => value.trim()).filter(Boolean),
+    daily_budget_usd: Number(form.daily_budget_usd.value),
+    monthly_budget_usd: Number(form.monthly_budget_usd.value),
+    priority: Number(form.priority.value),
+    enabled: form.enabled.checked,
+  };
+  const apiKey = form.api_key.value.trim();
+  if (apiKey) profile.api_key = apiKey;
+  const save = els.providerProfileForm.querySelector('[type="submit"]');
+  save.disabled = true;
+  providerStoreMessage("Saving provider profile…");
+  try {
+    const result = await window.skillSwitch.saveProviderProfile(profile);
+    form.api_key.value = "";
+    if (!result.ok) {
+      providerStoreMessage(`Could not save profile: ${result.error}`, true);
+      return;
+    }
+    providerStoreMessage("Provider profile saved.");
+    resetProviderForm();
+    await loadManagedProviders();
+  } finally {
+    save.disabled = false;
+  }
+});
+
+els.providerFormReset.addEventListener("click", resetProviderForm);
+
+els.providerExport.addEventListener("click", async () => {
+  const result = await window.skillSwitch.exportProviderProfiles();
+  if (result.ok) providerStoreMessage(`Exported profiles to ${shortPath(result.filePath)}`);
+  else if (result.error !== "canceled") providerStoreMessage(`Export failed: ${result.error}`, true);
+});
+
+els.providerImport.addEventListener("click", async () => {
+  const result = await window.skillSwitch.importProviderProfiles();
+  if (result.ok) {
+    providerStoreMessage(`Imported ${result.data.imported} provider profiles. API keys were not included in the file.`);
+    await loadManagedProviders();
+  } else if (result.error !== "canceled") providerStoreMessage(`Import failed: ${result.error}`, true);
 });
 
 els.enforceAll.addEventListener("click", async () => {
@@ -466,6 +768,37 @@ els.ghDisconnect.addEventListener("click", async () => {
   renderGithub(await window.skillSwitch.githubState());
 });
 
+els.ghDetect.addEventListener("click", async () => {
+  els.ghDetect.disabled = true;
+  els.ghDetect.textContent = "Checking…";
+  try {
+    const result = await window.skillSwitch.githubConnect("");
+    if (!result.ok) {
+      els.ghStatus.textContent = `GitHub CLI sign-in not found: ${result.detail || "run the terminal login command above"}`;
+      return;
+    }
+    renderGithub(await window.skillSwitch.githubState());
+  } finally {
+    els.ghDetect.disabled = false;
+    els.ghDetect.textContent = "Detect CLI login";
+  }
+});
+
+document.querySelectorAll("[data-copy-gh]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const command = button.dataset.copyGh === "login"
+      ? "gh auth login --web -h github.com -s repo,read:org"
+      : "gh auth status";
+    try {
+      await window.skillSwitch.copyGithubCommand(command);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = "Copy"; }, 1400);
+    } catch {
+      els.ghStatus.textContent = "Could not copy command. Select and copy it from the instruction above.";
+    }
+  });
+});
+
 els.ghOpen.addEventListener("click", () => window.skillSwitch.openUrl("https://github.com/dearsoft-bd"));
 
 els.importFolder.addEventListener("click", async () => {
@@ -502,6 +835,7 @@ els.importSkill.addEventListener("click", async () => {
 });
 
 loadProviders().catch(() => {});
+window.skillSwitch.providerStoreStatus().then(({ connected }) => setProviderStoreConnected(connected)).catch(() => setProviderStoreConnected(false));
 window.skillSwitch.githubState().then(renderGithub).catch(() => {});
 refresh().catch((error) => {
   els.apps.innerHTML = `<p style="color:#fca5a5">Could not read state: ${esc(error.message)}</p>`;

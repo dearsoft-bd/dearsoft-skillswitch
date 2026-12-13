@@ -89,9 +89,26 @@
       </div>
       <div class="github-card">
         <div class="gh-status" id="ghStatus">Checking GitHub…</div>
+        <div class="gh-cli-guide" aria-label="Terminal GitHub authentication instructions">
+          <div class="gh-cli-heading">
+            <strong>Terminal GitHub Auth Instructions</strong>
+            <span class="gh-cli-badge" id="ghCliBadge">Checking gh CLI…</span>
+          </div>
+          <div class="gh-cli-step">
+            <span>1. Terminal login</span>
+            <code>gh auth login --web -h github.com -s repo,read:org</code>
+            <button class="ghost small" data-copy-gh="login">Copy</button>
+          </div>
+          <div class="gh-cli-step">
+            <span>2. Verify status</span>
+            <code>gh auth status</code>
+            <button class="ghost small" data-copy-gh="status">Copy</button>
+          </div>
+        </div>
         <div class="gh-actions">
           <input id="ghToken" type="password" placeholder="GitHub token (optional if gh CLI is signed in)" />
           <button id="ghConnect" class="primary">Connect GitHub</button>
+          <button id="ghDetect" class="ghost">Detect CLI login</button>
           <button id="ghDisconnect" class="ghost">Disconnect</button>
           <button id="ghOpen" class="ghost" data-url="https://github.com/dearsoft-bd">Open GitHub</button>
         </div>
@@ -111,6 +128,58 @@
         <span>Check that NVIDIA NIM, OpenRouter and Antigravity CLI answer from this machine.</span>
       </div>
       <div id="providerList" class="provider-list"></div>
+      <div class="managed-provider-panel">
+        <div class="section-head">
+          <h2>Provider profiles</h2>
+          <span>Profiles are stored in SkillSwitch SQLite; API keys stay in the daemon’s secure vault.</span>
+        </div>
+        <div class="provider-store-auth">
+          <label>Local profile <input id="providerStoreProfile" autocomplete="username" value="default" maxlength="64" /></label>
+          <label>Passphrase <input id="providerStoreSecret" type="password" autocomplete="current-password" maxlength="4096" /></label>
+          <button id="providerStoreConnect" class="primary">Connect</button>
+          <button id="providerStoreDisconnect" class="ghost" hidden>Disconnect</button>
+          <span id="providerStoreStatus" class="store-status" role="status">Not connected</span>
+        </div>
+        <p class="store-note">The first connection creates this local profile with the passphrase you choose. Later connections must use the same passphrase. The session stays in memory and expires after 12 hours.</p>
+        <div id="managedProviderTools" class="managed-provider-tools" hidden>
+          <div class="managed-provider-toolbar">
+            <button id="providerExport" class="ghost">Export profiles</button>
+            <button id="providerImport" class="ghost">Import profiles</button>
+            <span id="providerStoreMessage" role="status"></span>
+          </div>
+          <form id="providerProfileForm" class="provider-profile-form">
+            <input name="editing_id" type="hidden" />
+            <label>Profile name<input name="display_name" required maxlength="100" placeholder="My OpenAI compatible endpoint" /></label>
+            <label>Profile ID<input name="idInput" required pattern="[a-z0-9][a-z0-9._-]{0,63}" maxlength="64" placeholder="my-provider" /></label>
+            <label>API endpoint<input name="base_url" type="url" required placeholder="https://api.example.com/v1" /></label>
+            <label>Protocol<select name="protocol"><option value="openai-compatible">OpenAI compatible</option><option value="anthropic-compatible">Anthropic compatible</option><option value="gemini">Gemini</option><option value="custom">Custom</option></select></label>
+            <label>Routing tier<select name="tier"><option value="local">Local</option><option value="free">Free</option><option value="paid-fallback">Paid fallback</option><option value="paid">Paid</option><option value="custom">Custom</option></select></label>
+            <label>Default model<input name="default_model" maxlength="200" placeholder="model-id" /></label>
+            <label>Models (comma separated)<input name="models" maxlength="2000" placeholder="model-a, model-b" /></label>
+            <label>Enabled apps (comma separated)<input name="enabled_apps" maxlength="300" placeholder="codex, claude, vscode" /></label>
+            <label>API key<input name="api_key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Leave blank to keep the saved key" /></label>
+            <label>Daily budget (USD)<input name="daily_budget_usd" type="number" min="0" max="1000000" step="0.01" value="0" /></label>
+            <label>Monthly budget (USD)<input name="monthly_budget_usd" type="number" min="0" max="1000000" step="0.01" value="0" /></label>
+            <label>Priority<input name="priority" type="number" min="0" max="10000" step="1" value="100" /></label>
+            <label class="provider-enabled"><input name="enabled" type="checkbox" checked /> Enabled</label>
+            <div class="provider-form-actions"><button type="submit" class="primary">Save profile</button><button id="providerFormReset" type="button" class="ghost">Clear</button></div>
+          </form>
+          <div id="managedProviderList" class="managed-provider-list"></div>
+          <section class="configuration-snapshots" aria-labelledby="configSnapshotsHeading">
+            <div class="section-head">
+              <h2 id="configSnapshotsHeading">Configuration snapshots</h2>
+              <span>Save this provider and model set, then restore it with one click.</span>
+            </div>
+            <div class="snapshot-toolbar">
+              <label>Snapshot name<input id="configurationProfileName" maxlength="100" placeholder="Local-first setup" /></label>
+              <button id="configurationProfileSave" class="primary">Save current setup</button>
+              <button id="configurationProfileExport" class="ghost">Export snapshots</button>
+              <button id="configurationProfileImport" class="ghost">Import snapshots</button>
+            </div>
+            <div id="configurationProfileList" class="configuration-profile-list"></div>
+          </section>
+        </div>
+      </div>
       <div class="danger">
         <div>
           <strong>Danger zone</strong>

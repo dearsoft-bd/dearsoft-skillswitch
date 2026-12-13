@@ -8,11 +8,19 @@ keys ever touch SQLite or exported config files.
 from __future__ import annotations
 
 import time
+import math
+import re
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional
 
 from ..store import Store
 from ..auth_vault import AuthVault
+
+_PROVIDER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_PROTOCOLS = {"openai-compatible", "anthropic-compatible", "gemini", "custom"}
+_TIERS = {"local", "free", "paid-fallback", "paid", "custom"}
+_APPS = {"vscode", "claude", "codex", "gemini", "copilot", "opencode", "hermes", "cc-switch", "dearsoft-ai"}
 
 # Built-in presets from the blueprint (keyless / BYOK).
 PRESETS: Dict[str, Dict[str, Any]] = {
@@ -49,29 +57,104 @@ class ProviderRegistry:
         self.store = store
         self.vault = vault
 
-    def add(self, spec: Dict[str, Any], api_key: Optional[str] = None) -> Dict[str, Any]:
-        pid = spec.get("id") or f"{spec.get('protocol', 'custom')}-{int(time.time())}"
-        keyring_ref = f"provider/{pid}"
-        if api_key:
-            self.vault.set_secret(keyring_ref, api_key)
-        record = {
-            "id": pid,
-            "display_name": spec.get("display_name", pid),
-            "protocol": spec.get("protocol", "openai-compatible"),
-            "tier": spec.get("tier", "custom"),
-            "base_url": spec["base_url"],
-            "default_model": spec.get("default_model"),
-            "models": spec.get("models", []),
-            "keyring_ref": keyring_ref if api_key else None,
-            "timeout_seconds": spec.get("timeout_seconds", 60),
-            "daily_budget_usd": spec.get("daily_budget_usd", 0),
-            "monthly_budget_usd": spec.get("monthly_budget_usd", 0),
-            "enabled_apps": spec.get("enabled_apps", []),
-            "priority": spec.get("priority", 100),
-            "enabled": spec.get("enabled", True),
+    @staticmethod
+    def normalize(spec: Dict[str, Any]) -> Dict[str, Any]:
+        """Validate and normalize a profile before it reaches SQLite or Keyring."""
+        if not isinstance(spec, dict):
+            raise ValueError("provider profile must be an object")
+        raw_id = spec.get("id")
+        if raw_id is not None and not isinstance(raw_id, str):
+            raise ValueError("provider id must be a string")
+        pid = (raw_id if raw_id is not None else f"{spec.get('protocol', 'custom')}-{int(time.time())}").strip().lower()
+        if not _PROVIDER_ID.fullmatch(pid):
+            raise ValueError("provider id must use 1-64 lowercase letters, numbers, dots, underscores, or hyphens")
+        raw_name = spec.get("display_name")
+        if raw_name is not None and not isinstance(raw_name, str):
+            raise ValueError("provider name must be a string")
+        name = (raw_name if raw_name is not None else pid).strip()
+        if not name or len(name) > 100:
+            raise ValueError("provider name must be 1-100 characters")
+        protocol = str(spec.get("protocol") or "openai-compatible")
+        if protocol not in _PROTOCOLS:
+            raise ValueError("unsupported provider protocol")
+        tier = str(spec.get("tier") or "custom")
+        if tier not in _TIERS:
+            raise ValueError("unsupported provider tier")
+        base_url = str(spec.get("base_url") or "").strip().rstrip("/")
+        parsed = urlsplit(base_url)
+        local_host = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (parsed.scheme != "https" and not (parsed.scheme == "http" and local_host)) or not parsed.hostname:
+            raise ValueError("provider URL must use HTTPS, or HTTP on localhost")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("provider URL cannot contain credentials, query parameters, or a fragment")
+        models = spec.get("models", [])
+        if not isinstance(models, list) or len(models) > 100 or any(not isinstance(m, str) or not m.strip() or len(m) > 200 for m in models):
+            raise ValueError("models must be a list of up to 100 non-empty names (200 characters max)")
+        apps = spec.get("enabled_apps", [])
+        if not isinstance(apps, list) or any(app not in _APPS for app in apps):
+            raise ValueError("enabled_apps contains an unsupported application")
+        def amount(key: str) -> float:
+            value = spec.get(key, 0)
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(f"{key} must be a finite number between 0 and 1000000") from None
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(number) or number < 0 or number > 1_000_000:
+                raise ValueError(f"{key} must be a finite number between 0 and 1000000")
+            return number
+        timeout = spec.get("timeout_seconds", 60)
+        priority = spec.get("priority", 100)
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 180:
+            raise ValueError("timeout_seconds must be an integer between 1 and 180")
+        if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 10000:
+            raise ValueError("priority must be an integer between 0 and 10000")
+        model = spec.get("default_model")
+        if model is not None and (not isinstance(model, str) or len(model.strip()) > 200):
+            raise ValueError("default_model must be at most 200 characters")
+        if "enabled" in spec and not isinstance(spec["enabled"], bool):
+            raise ValueError("enabled must be a boolean")
+        return {
+            "id": pid, "display_name": name, "protocol": protocol, "tier": tier,
+            "base_url": base_url, "default_model": model.strip() if model else None,
+            "models": list(dict.fromkeys(m.strip() for m in models)), "enabled_apps": list(dict.fromkeys(apps)),
+            "timeout_seconds": timeout, "daily_budget_usd": amount("daily_budget_usd"),
+            "monthly_budget_usd": amount("monthly_budget_usd"), "priority": priority,
+            "enabled": bool(spec.get("enabled", True)),
         }
-        self.store.upsert_provider(record)
-        return record
+
+    @staticmethod
+    def validate_api_key(api_key: Any) -> str:
+        if not isinstance(api_key, str) or not api_key.strip() or len(api_key) > 4096 or "\n" in api_key or "\r" in api_key:
+            raise ValueError("api_key must be a non-empty single-line value under 4096 characters")
+        return api_key.strip()
+
+    def add(self, spec: Dict[str, Any], api_key: Optional[str] = None) -> Dict[str, Any]:
+        normalized = self.normalize(spec)
+        pid = normalized["id"]
+        keyring_ref = f"provider/{pid}"
+        existing = next((p for p in self.store.list_providers() if p["id"] == pid), None)
+        old_key = self.vault.get_secret(keyring_ref) if existing and existing.get("api_key_keyring_ref") else None
+        clear_key = spec.get("clear_api_key", False)
+        if not isinstance(clear_key, bool):
+            raise ValueError("clear_api_key must be a boolean")
+        if clear_key and api_key is not None:
+            raise ValueError("api_key and clear_api_key cannot be used together")
+        if api_key is not None:
+            self.vault.set_secret(keyring_ref, self.validate_api_key(api_key))
+        normalized["keyring_ref"] = keyring_ref if api_key is not None or (existing and existing.get("api_key_keyring_ref") and not clear_key) else None
+        record = dict(normalized)
+        try:
+            self.store.upsert_provider(record)
+        except Exception:
+            if api_key is not None:
+                if old_key is not None:
+                    self.vault.set_secret(keyring_ref, old_key)
+                else:
+                    self.vault.delete_secret(keyring_ref)
+            raise
+        if clear_key:
+            self.vault.delete_secret(keyring_ref)
+        return dict(normalized)
 
     def add_preset(self, preset: str, api_key: Optional[str] = None) -> Dict[str, Any]:
         if preset not in PRESETS:
@@ -94,9 +177,16 @@ class ProviderRegistry:
             return {"id": provider_id, "status": "not_found"}
         key = self.vault.get_secret(prov["api_key_keyring_ref"]) if prov.get("api_key_keyring_ref") else None
         url = prov["base_url"].rstrip("/") + "/models"
-        req = urllib.request.Request(url)
+        headers = {"Accept": "application/json"}
         if key:
-            req.add_header("Authorization", f"Bearer {key}")
+            if prov["protocol"] == "anthropic-compatible":
+                headers["x-api-key"] = key
+                headers["anthropic-version"] = "2023-06-01"
+            elif prov["protocol"] == "gemini":
+                headers["x-goog-api-key"] = key
+            else:
+                headers["Authorization"] = f"Bearer {key}"
+        req = urllib.request.Request(url, headers=headers)
         start = time.time()
         try:
             with urllib.request.urlopen(req, timeout=prov.get("timeout_seconds", 60)) as resp:
@@ -106,7 +196,9 @@ class ProviderRegistry:
             try:
                 import json
 
-                models = [m.get("id") for m in json.loads(body).get("data", [])][:50]
+                catalog = json.loads(body)
+                values = catalog.get("data", catalog.get("models", []))
+                models = [m.get("id") or m.get("name", "").removeprefix("models/") for m in values if isinstance(m, dict)][:50]
             except Exception:
                 pass
             return {"id": provider_id, "status": "ready", "latency_ms": latency, "models": models}

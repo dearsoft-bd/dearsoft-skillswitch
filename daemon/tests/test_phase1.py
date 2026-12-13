@@ -117,6 +117,79 @@ def test_daemon_rest_api(tmp_path, monkeypatch):
     )
     tok = json.loads(urllib.request.urlopen(req).read())["token"]
 
+    headers = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+    profile = {
+        "id": "test-provider", "display_name": "Test provider",
+        "protocol": "openai-compatible", "tier": "custom",
+        "base_url": "https://api.example.test/v1", "default_model": "test-model",
+        "api_key": "sk-do-not-export",
+    }
+    req = urllib.request.Request(base + "/api/providers", data=json.dumps(profile).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
+    req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
+    listed = json.loads(urllib.request.urlopen(req).read())
+    assert listed[0]["has_api_key"] is True
+    assert listed[0]["api_key_keyring_ref"] == "provider/test-provider"
+    assert "sk-do-not-export" not in json.dumps(listed)
+
+    req = urllib.request.Request(base + "/api/providers/export", headers={"Authorization": f"Bearer {tok}"})
+    exported = json.loads(urllib.request.urlopen(req).read())
+    assert exported["secrets_included"] is False
+    assert "api_key_keyring_ref" not in exported["providers"][0]
+    assert "sk-do-not-export" not in json.dumps(exported)
+
+    imported = {"schema_version": 1, "secrets_included": False, "providers": [{
+        **{key: value for key, value in profile.items() if key != "api_key"},
+        "id": "imported-provider",
+    }]}
+    req = urllib.request.Request(base + "/api/providers/import", data=json.dumps(imported).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["imported"] == 1
+
+    credential_import = {"schema_version": 1, "secrets_included": False, "providers": [{
+        **{key: value for key, value in profile.items() if key != "api_key"},
+        "api_key": "sk-import-must-not-overwrite",
+    }]}
+    req = urllib.request.Request(base + "/api/providers/import", data=json.dumps(credential_import).encode(), headers=headers)
+    with pytest.raises(urllib.error.HTTPError) as import_error:
+        urllib.request.urlopen(req)
+    assert import_error.value.code == 400
+    assert d.vault.get_secret("provider/test-provider") == "sk-do-not-export"
+
+    req = urllib.request.Request(
+        base + "/api/config/profiles",
+        data=json.dumps({"display_name": "Before edit"}).encode(), headers=headers,
+    )
+    config_profile = json.loads(urllib.request.urlopen(req).read())["profile"]
+    edited = {**profile, "default_model": "changed-model", "api_key": "sk-do-not-export"}
+    req = urllib.request.Request(base + "/api/providers", data=json.dumps(edited).encode(), headers=headers)
+    urllib.request.urlopen(req).read()
+    req = urllib.request.Request(
+        base + f"/api/config/profiles/{config_profile['id']}/activate", method="PUT",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+    req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
+    restored = json.loads(urllib.request.urlopen(req).read())
+    assert next(p for p in restored if p["id"] == "test-provider")["default_model"] == "test-model"
+
+    req = urllib.request.Request(base + "/api/config/profiles/export", headers={"Authorization": f"Bearer {tok}"})
+    config_export = json.loads(urllib.request.urlopen(req).read())
+    assert config_export["secrets_included"] is False
+    assert "sk-do-not-export" not in json.dumps(config_export)
+    assert "api_key_keyring_ref" not in json.dumps(config_export)
+    req = urllib.request.Request(base + "/api/config/profiles/import", data=json.dumps(config_export).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["imported"] == 1
+
+    req = urllib.request.Request(
+        base + f"/api/config/profiles/{config_profile['id']}",
+        method="DELETE", headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
+    req = urllib.request.Request(base + "/api/providers/test-provider", method="DELETE", headers={"Authorization": f"Bearer {tok}"})
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
     # guarded write requires bearer
     req = urllib.request.Request(base + "/api/providers", data=b"{}", method="POST")
     with pytest.raises(urllib.error.HTTPError) as ei:

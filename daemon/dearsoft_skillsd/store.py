@@ -13,6 +13,7 @@ import json
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -59,6 +60,17 @@ CREATE TABLE IF NOT EXISTS skill_usage_metrics (
     skill       TEXT,
     provider_id  TEXT,
     tokens_saved INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS configuration_profiles (
+    id              TEXT PRIMARY KEY,
+    display_name    TEXT NOT NULL,
+    snapshot_json   TEXT NOT NULL,
+    created_at      REAL NOT NULL,
+    updated_at      REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS daemon_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -115,6 +127,7 @@ class Store:
                     "enabled": 1 if p.get("enabled", True) else 0,
                 },
             )
+            self._conn.execute("DELETE FROM daemon_settings WHERE key='active_configuration_profile'")
             self._conn.commit()
 
     def list_providers(self) -> List[Dict[str, Any]]:
@@ -126,6 +139,153 @@ class Store:
         with self._lock:
             self._conn.execute("DELETE FROM providers WHERE id=?", (provider_id,))
             self._conn.execute("DELETE FROM app_bindings WHERE provider_id=?", (provider_id,))
+            self._conn.execute("DELETE FROM daemon_settings WHERE key='active_configuration_profile'")
+            self._conn.commit()
+
+    # -- configuration snapshots ---------------------------------------
+    def create_configuration_profile(self, display_name: str) -> Dict[str, Any]:
+        if not isinstance(display_name, str):
+            raise ValueError("profile name must be a string")
+        name = display_name.strip()
+        if not name or len(name) > 100:
+            raise ValueError("profile name must be 1-100 characters")
+        now = time.time()
+        profile_id = f"config-{uuid.uuid4().hex[:16]}"
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                snapshot = []
+                for row in self._conn.execute("SELECT * FROM providers ORDER BY priority").fetchall():
+                    provider = self._row_provider(row)
+                    # Credentials and Keyring references never enter profile snapshots.
+                    snapshot.append({key: value for key, value in provider.items() if key != "api_key_keyring_ref"})
+                self._conn.execute(
+                    "INSERT INTO configuration_profiles (id, display_name, snapshot_json, created_at, updated_at) VALUES (?,?,?,?,?)",
+                    (profile_id, name, json.dumps(snapshot), now, now),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return {"id": profile_id, "display_name": name, "provider_count": len(snapshot), "created_at": now, "updated_at": now, "active": False}
+
+    def list_configuration_profiles(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, display_name, snapshot_json, created_at, updated_at FROM configuration_profiles ORDER BY updated_at DESC"
+            ).fetchall()
+            active_row = self._conn.execute(
+                "SELECT value FROM daemon_settings WHERE key='active_configuration_profile'"
+            ).fetchone()
+        active_id = active_row["value"] if active_row else None
+        return [{
+            "id": row["id"], "display_name": row["display_name"],
+            "provider_count": len(json.loads(row["snapshot_json"] or "[]")),
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "active": row["id"] == active_id,
+        } for row in rows]
+
+    def export_configuration_profiles(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, display_name, snapshot_json, created_at, updated_at FROM configuration_profiles ORDER BY updated_at DESC"
+            ).fetchall()
+        return [{
+            "id": row["id"], "display_name": row["display_name"],
+            "providers": json.loads(row["snapshot_json"] or "[]"),
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        } for row in rows]
+
+    def import_configuration_profiles(self, profiles: List[Dict[str, Any]]) -> int:
+        now = time.time()
+        rows = []
+        for profile in profiles:
+            profile_id = f"config-{uuid.uuid4().hex[:16]}"
+            safe_snapshot = [
+                {key: value for key, value in provider.items() if key not in {"api_key_keyring_ref", "keyring_ref", "api_key"}}
+                for provider in profile["providers"]
+            ]
+            rows.append((profile_id, profile["display_name"], json.dumps(safe_snapshot), now, now))
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.executemany(
+                    "INSERT INTO configuration_profiles (id, display_name, snapshot_json, created_at, updated_at) VALUES (?,?,?,?,?)",
+                    rows,
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return len(rows)
+
+    def activate_configuration_profile(self, profile_id: str) -> Dict[str, Any]:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute(
+                    "SELECT snapshot_json FROM configuration_profiles WHERE id=?", (profile_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError("configuration_profile_not_found")
+                snapshot = json.loads(row["snapshot_json"] or "[]")
+                if not isinstance(snapshot, list):
+                    raise ValueError("configuration profile snapshot is invalid")
+                current_refs = {
+                    item["id"]: item["keyring_ref"]
+                    for item in self._conn.execute("SELECT id, keyring_ref FROM providers").fetchall()
+                }
+                self._conn.execute("UPDATE providers SET enabled=0")
+                for item in snapshot:
+                    self._conn.execute(
+                        """INSERT INTO providers (id, display_name, protocol, tier, base_url,
+                               default_model, models_json, keyring_ref, timeout_seconds,
+                               daily_budget_usd, monthly_budget_usd, enabled_apps_json, priority,
+                               enabled, created_at)
+                           VALUES (:id,:display_name,:protocol,:tier,:base_url,:default_model,
+                               :models_json,:keyring_ref,:timeout_seconds,:daily_budget_usd,
+                               :monthly_budget_usd,:enabled_apps_json,:priority,:enabled,:created_at)
+                           ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,
+                               protocol=excluded.protocol,tier=excluded.tier,base_url=excluded.base_url,
+                               default_model=excluded.default_model,models_json=excluded.models_json,
+                               keyring_ref=excluded.keyring_ref,timeout_seconds=excluded.timeout_seconds,
+                               daily_budget_usd=excluded.daily_budget_usd,monthly_budget_usd=excluded.monthly_budget_usd,
+                               enabled_apps_json=excluded.enabled_apps_json,priority=excluded.priority,
+                               enabled=excluded.enabled""",
+                        {
+                            "id": item["id"], "display_name": item["display_name"],
+                            "protocol": item["protocol"], "tier": item["tier"],
+                            "base_url": item["base_url"], "default_model": item.get("default_model"),
+                            "models_json": json.dumps(item.get("models", [])),
+                            "keyring_ref": current_refs.get(item["id"]),
+                            "timeout_seconds": item.get("timeout_seconds", 60),
+                            "daily_budget_usd": item.get("daily_budget_usd", 0),
+                            "monthly_budget_usd": item.get("monthly_budget_usd", 0),
+                            "enabled_apps_json": json.dumps(item.get("enabled_apps", [])),
+                            "priority": item.get("priority", 100),
+                            "enabled": 1 if item.get("enabled", True) else 0,
+                            "created_at": item.get("created_at", time.time()),
+                        },
+                    )
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO daemon_settings (key, value) VALUES ('active_configuration_profile', ?)",
+                    (profile_id,),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            count = len(snapshot)
+        return {"ok": True, "id": profile_id, "provider_count": count}
+
+    def delete_configuration_profile(self, profile_id: str) -> None:
+        with self._lock:
+            active = self._conn.execute(
+                "SELECT value FROM daemon_settings WHERE key='active_configuration_profile'"
+            ).fetchone()
+            if active and active["value"] == profile_id:
+                self._conn.execute("DELETE FROM daemon_settings WHERE key='active_configuration_profile'")
+            self._conn.execute("DELETE FROM configuration_profiles WHERE id=?", (profile_id,))
             self._conn.commit()
 
     @staticmethod

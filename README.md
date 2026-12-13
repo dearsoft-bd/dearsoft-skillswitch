@@ -7,6 +7,13 @@ VS Code and every AI interface so the Skills Engine always executes **first**.
 
 See [work.md](./work.md) for the full master blueprint.
 
+## v1.8.0
+
+The Electron app now manages provider profiles through the existing authenticated
+daemon, SQLite store, and secure key vault. Profile import/export omits credentials.
+See [the release notes](./CHANGELOG.md) and [feature coverage and migration notes](./docs/v1.8.0-feature-parity.md).
+See [platform support and release workflow](./docs/platform-support.md) for Windows, macOS, Linux, iPhone, and Android details.
+
 ## Status
 
 | Phase | Scope | State |
@@ -66,14 +73,22 @@ python3 -m pytest tests/ -q
 | POST | `/api/guard/enforce` | Bearer | enforce dearsoft-skills-first |
 | POST | `/api/guard/rollback` | Bearer | restore last backup |
 | GET | `/api/metrics/savings` | — | 0-token savings summary |
-| GET/POST | `/api/providers` | Bearer (POST) | list / upsert provider |
-| POST | `/api/providers/{id}/test` | Bearer | live latency/auth probe |
+| GET/POST | `/api/providers` | Bearer | list / upsert provider |
+| DELETE | `/api/providers/{id}` | Bearer | delete profile and its key |
+| GET/POST | `/api/providers/{id}/test` | Bearer | live latency/auth probe |
+| GET | `/api/providers/export` | Bearer | export profiles without credentials |
+| POST | `/api/providers/import` | Bearer | validate and import profiles |
+| GET/POST | `/api/config/profiles` | Bearer | list / save current provider set as a snapshot |
+| PUT | `/api/config/profiles/{id}/activate` | Bearer | restore a provider/model set |
+| DELETE | `/api/config/profiles/{id}` | Bearer | delete a snapshot |
+| GET | `/api/config/profiles/export` | Bearer | export snapshots without secrets |
+| POST | `/api/config/profiles/import` | Bearer | validate and import snapshots |
 | GET | `/api/events/stream` | — | SSE guard-event stream |
 
 ## Design invariants
 
 - **Zero-token first**: `resolve_task` runs before any paid provider.
-- **Secrets never in git/SQLite**: provider keys live only in the OS Keyring.
+- **Secrets never in git/SQLite**: provider keys live in the OS Keyring or the encrypted fallback vault; configuration snapshots omit both keys and key references.
 - **Self-healing**: config wipe auto-repairs within ~3s; verify failure → auto-rollback.
 - **Zero mandatory deps**: keyring / cryptography / watchdog are optional.
 
@@ -91,6 +106,10 @@ own app id `com.dearsoft.skillswitch`, own install path and installer.
   requests appear as notifications and require an explicit approve/deny.
 - Provider checks (NVIDIA NIM, OpenRouter, Antigravity CLI) and an uninstall
   path that restores every config from backup.
+- Provider profile create/edit/test/delete and secret-free import/export through
+  the existing local daemon. Connect with the daemon's local profile passphrase.
+- Save, export, import, and restore provider/model configuration snapshots. A
+  restore switches enabled providers while preserving credentials in the vault.
 
 Build:
 

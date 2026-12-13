@@ -1,7 +1,7 @@
 {
   "name": "dearsoft-skillswitch",
   "productName": "DearSoft SkillSwitch",
-  "version": "1.7.7",
+  "version": "1.8.0",
   "private": true,
   "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
   "author": "DearSoft <support@dearsoft.com.bd>",
@@ -11,8 +11,10 @@
   "scripts": {
     "start": "env -u ELECTRON_RUN_AS_NODE electron .",
     "icon": "python3 make-icon.py",
+    "icon:win": "python make-icon.py",
     "build:linux": "npm run icon && electron-builder --linux",
-    "build:win": "npm run icon && electron-builder --win",
+    "build:win": "npm run icon:win && electron-builder --win",
+    "build:mac": "npm run icon && electron-builder --mac --universal",
     "build:all": "npm run icon && electron-builder --win --linux",
     "pack": "env -u ELECTRON_RUN_AS_NODE electron . --smoke-test"
   },
@@ -69,6 +71,12 @@
       ],
       "icon": "build/icon.ico",
       "artifactName": "DearSoft-SkillSwitch-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.icns",
+      "artifactName": "DearSoft-SkillSwitch-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

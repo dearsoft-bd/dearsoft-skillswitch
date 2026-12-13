@@ -1,0 +1,90 @@
+name: Build desktop releases
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            command: npm run build:win
+          - platform: macos
+            runner: macos-latest
+            command: npm run build:mac
+          - platform: linux
+            runner: ubuntu-22.04
+            command: npm run build:linux
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: app
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node -e 'const v=require("./package.json").version; if (process.env.RELEASE_TAG !== `v${v}`) { console.error(`Tag ${process.env.RELEASE_TAG} does not match app version ${v}`); process.exit(1); }'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install icon tooling
+        run: python -m pip install Pillow
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci
+      - name: Build platform packages
+        working-directory: app
+        run: ${{ matrix.command }}
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          case "${{ matrix.platform }}" in
+            windows)
+              find app/release -maxdepth 1 -type f \( -iname '*.exe' -o -iname '*.blockmap' \) -exec cp {} release-assets/ \;
+              ;;
+            macos)
+              cp app/release/*.dmg app/release/*.zip release-assets/
+              ;;
+            linux)
+              cp app/release/*.AppImage app/release/*.deb release-assets/
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
