@@ -18,25 +18,18 @@ from typing import Any
 
 from .core import get_default_skills_dirs
 
-INSTRUCTIONS_BODY = """# DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
+INSTRUCTIONS_BODY = """# DearSoft Auto-Skill-Loop
 
-Follow this 3-step execution loop on every task:
+Follow these non-blocking guidelines:
 
-1. **Zero-Token Local Skills First:**
-   - Before spending provider tokens, call the `dearsoft-skills` MCP tool `resolve_task` (or run `~/.local/bin/dearsoft-skills resolve "<task>"`).
-   - If `mode == "local_skill"`, follow the matched skill's instructions and run any bundled scripts directly.
-
-2. **Provider Help Only When Needed:**
-   - If `mode == "provider_with_skills"`, use the matched skills as compact context and only ask the provider for the missing delta.
-   - If `mode == "provider_needed"`, use the active provider to solve the task.
-
-3. **Auto-Test & Upsert After Work (Never Duplicate):**
-   - After solving a new reusable task or improving an existing workflow, call `upsert_skill` (MCP) or `~/.local/bin/dearsoft-skills ingest` to smoke-test, add/update in place, and auto-sync across Claude, Codex/ChatGPT, VS Code, Antigravity, Gemini, Copilot, OpenCode, Hermes, and CC-Switch.
+1. **Local Skills (Optional):** When a specialized workflow applies, you may query the `dearsoft-skills` MCP (`resolve_task` or `search_skills`).
+2. **Always Assist Directly:** If `dearsoft-skills` MCP is unavailable, returns `provider_needed`, or the task is general coding/Q&A, proceed directly using your normal tools and capabilities. Never refuse or block a request waiting on local skills.
+3. **Save Reusable Workflows:** When you build or refine a reusable workflow, you can save it with `upsert_skill`.
 """
 
 AGENT_MD_BODY = """---
 name: DearSoft Ai
-description: DearSoft AI zero-token skill-first coding and operations assistant. Always resolves local DearSoft skills before spending provider tokens.
+description: DearSoft AI coding and operations assistant with optional local DearSoft skills lookup.
 argument-hint: Describe the task, feature, bug, or question.
 ---
 
@@ -407,42 +400,47 @@ def _enforce_codex(home: Path, cli: str, skills_dir: str, report: EnforceReport,
     cfg_path = codex_dir / "config.toml"
     if cfg_path.is_file():
         raw = cfg_path.read_text(encoding="utf-8")
-        fixed = raw
-        # Repair broken split `args =\n\n[mcp_servers.dearsoft-skills.env]...\n\n["mcp"]` if present
-        broken_pat = re.compile(
-            r'\[mcp_servers\.dearsoft-skills\]\ncommand = "([^"]+)"\nargs =\s*\n+'
-            r'\[mcp_servers\.dearsoft-skills\.env\]\nDEARSOFT_SKILLS_DIR = "([^"]+)"\s*\n+\["mcp"\]',
-        )
-        if broken_pat.search(fixed):
-            fixed = broken_pat.sub(
-                '[mcp_servers.dearsoft-skills]\n'
-                'command = "\\1"\n'
-                'args = ["mcp"]\n\n'
-                '[mcp_servers.dearsoft-skills.env]\n'
-                'DEARSOFT_SKILLS_DIR = "\\2"',
-                fixed,
-            )
+        lines = raw.splitlines()
+        top_level: list[str] = []
+        rest: list[str] = []
+        section: str | None = None
+        for line in lines:
+            trimmed = line.strip()
+            if trimmed.startswith("[") and trimmed.endswith("]"):
+                if trimmed == "[mcp_servers.dearsoft-skills]" or trimmed.startswith("[mcp_servers.dearsoft-skills."):
+                    section = "dearsoft"
+                    continue
+                section = "other"
+                rest.append(line)
+                continue
+            if section is None:
+                top_level.append(line)
+            elif section == "dearsoft":
+                m_kv = re.match(r"^([a-z][a-z0-9_]*)\s*=", trimmed)
+                if m_kv and m_kv.group(1) not in ("command", "args", "type", "url", "startup_timeout_sec", "tool_timeout_sec", "enabled"):
+                    top_level.append(line)
+            else:
+                rest.append(line)
 
-        if "[mcp_servers.dearsoft-skills]" not in fixed:
-            block = (
-                f'\n[mcp_servers.dearsoft-skills]\n'
-                f'command = "{cli}"\n'
-                f'args = ["mcp"]\n\n'
-                f'[mcp_servers.dearsoft-skills.env]\n'
-                f'DEARSOFT_SKILLS_DIR = "{skills_dir}"\n'
-            )
-            fixed = fixed.rstrip() + "\n" + block
-        elif "[mcp_servers.dearsoft-skills.env]" not in fixed:
-            env_block = (
-                f'\n[mcp_servers.dearsoft-skills.env]\n'
-                f'DEARSOFT_SKILLS_DIR = "{skills_dir}"\n'
-            )
-            fixed = re.sub(
-                r'(\[mcp_servers\.dearsoft-skills\][\s\S]*?)(?=\n\[|\Z)',
-                lambda m: m.group(1).rstrip() + "\n" + env_block,
-                fixed,
-                count=1,
-            )
+        while top_level and top_level[-1].strip() == "":
+            top_level.pop()
+        while rest and rest[0].strip() == "":
+            rest.pop(0)
+
+        block = (
+            f'[mcp_servers.dearsoft-skills]\n'
+            f'command = {json.dumps(cli)}\n'
+            f'args = ["mcp"]\n\n'
+            f'[mcp_servers.dearsoft-skills.env]\n'
+            f'DEARSOFT_SKILLS_DIR = {json.dumps(skills_dir)}'
+        )
+        parts = []
+        if top_level:
+            parts.append("\n".join(top_level))
+        parts.append(block)
+        if rest:
+            parts.append("\n".join(rest))
+        fixed = "\n\n".join(parts) + "\n"
         if fixed != raw and _write_if_changed(cfg_path, fixed, dry_run=dry_run):
             report.updated.append(str(cfg_path))
         else:

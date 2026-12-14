@@ -39,7 +39,7 @@ def handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     params = req.get("params", {})
 
     # JSON-RPC 2.0 notifications (e.g., notifications/initialized) must not receive a response
-    if method and (method.startswith("notifications/") or ("id" not in req)):
+    if req_id is None or (method and method.startswith("notifications/")) or ("id" not in req):
         return None
 
     if method == "ping":
@@ -167,24 +167,32 @@ def handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if name == "list_skills":
             cat = args.get("category")
             skills = hub.list_skills(category=cat)
-            text = "\n".join([f"- **{s.name}** ({s.category}): {s.description}" for s in skills])
+            total = len(skills)
+            shown = skills[:40]
+            lines = [f"- **{s.name}** ({s.category}): {s.description[:140]}" for s in shown]
+            more = f"\n\n...showing {len(shown)} of {total} skills. Use `search_skills` or `resolve_task` to find specific skills." if total > len(shown) else ""
+            text = "\n".join(lines) + more
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"Found {len(skills)} skills:\n\n{text}"}]
+                    "content": [{"type": "text", "text": f"Found {total} skills:\n\n{text}"}]
                 }
             }
 
         elif name == "search_skills":
             q = args.get("query", "")
             skills = hub.search(q)
-            text = "\n".join([f"- **{s.name}** ({s.category}): {s.description}" for s in skills])
+            total = len(skills)
+            shown = skills[:25]
+            lines = [f"- **{s.name}** ({s.category}): {s.description[:160]}" for s in shown]
+            more = f"\n\n...showing {len(shown)} of {total} matches." if total > len(shown) else ""
+            text = "\n".join(lines) + more
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"Found {len(skills)} matching skills:\n\n{text}"}]
+                    "content": [{"type": "text", "text": f"Found {total} matching skills:\n\n{text}"}]
                 }
             }
 

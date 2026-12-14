@@ -405,21 +405,38 @@ const TOML_ENV_HEADER = "[mcp_servers.dearsoft-skills.env]";
 
 function tomlDearsoftFirst(text, commandOverride) {
   const lines = text.split(/\r?\n/);
-  const cleaned = [];
-  let skipping = false;
+  const topLevel = [];
+  const rest = [];
+  let section = null; // null = top-level (before any [table]), "dearsoft", or "other"
+
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed === TOML_HEADER || trimmed.startsWith("[mcp_servers.dearsoft-skills.")) {
-      skipping = true;
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      if (trimmed === TOML_HEADER || trimmed.startsWith("[mcp_servers.dearsoft-skills.")) {
+        section = "dearsoft";
+        continue;
+      }
+      section = "other";
+      rest.push(line);
       continue;
     }
-    if (skipping) {
-      if (trimmed.startsWith("[")) skipping = false;
-      else continue;
+
+    if (section === null) {
+      topLevel.push(line);
+    } else if (section === "dearsoft") {
+      // Rescue any Codex top-level keys accidentally swallowed into [mcp_servers.dearsoft-skills.env]
+      const kv = trimmed.match(/^([a-z][a-z0-9_]*)\s*=/);
+      if (kv && !["command", "args", "type", "url", "startup_timeout_sec", "tool_timeout_sec", "enabled"].includes(kv[1])) {
+        topLevel.push(line);
+      }
+    } else {
+      rest.push(line);
     }
-    cleaned.push(line);
   }
-  while (cleaned.length && cleaned[0].trim() === "") cleaned.shift();
+
+  while (topLevel.length && topLevel[topLevel.length - 1].trim() === "") topLevel.pop();
+  while (rest.length && rest[0].trim() === "") rest.shift();
+
   const command = resolveSkillsCommand(commandOverride) || "dearsoft-skills";
   const dir = resolveSkillsDir();
   const block = [
@@ -430,8 +447,12 @@ function tomlDearsoftFirst(text, commandOverride) {
   if (dir) {
     block.push("", TOML_ENV_HEADER, `DEARSOFT_SKILLS_DIR = ${JSON.stringify(dir)}`);
   }
-  block.push("", "");
-  return block.join("\n") + cleaned.join("\n");
+
+  const parts = [];
+  if (topLevel.length) parts.push(topLevel.join("\n"));
+  parts.push(block.join("\n"));
+  if (rest.length) parts.push(rest.join("\n"));
+  return parts.join("\n\n") + "\n";
 }
 
 function tomlDearsoftFirstState(text, expectedSkillsDir) {
@@ -443,41 +464,39 @@ function tomlDearsoftFirstState(text, expectedSkillsDir) {
     const envNeedle = `DEARSOFT_SKILLS_DIR = ${JSON.stringify(expectedSkillsDir)}`;
     if (!text.includes(envNeedle)) return false;
   }
+  // Ensure Codex top-level keys are NOT trapped inside [mcp_servers.dearsoft-skills.env]
+  const envMatch = text.match(/\[mcp_servers\.dearsoft-skills\.env\]([\s\S]*?)(?=\n\[|$)/);
+  if (envMatch && /^(?:model|model_reasoning_effort|model_catalog_json|openai_base_url)\s*=/m.test(envMatch[1])) {
+    return false;
+  }
   return true;
 }
 
 /* ----------------------------------------------------- auto-skill activation */
 
 const AUTO_SKILL_PROMPT = `---
-description: DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
+description: DearSoft Auto-Skill-Loop (Optional Local Skills)
 applyTo: '**'
 ---
-Follow this 3-step loop on every task:
-1. Zero-Token Local Skills First: call \`dearsoft-skills\` \`resolve_task\`. If \`mode == "local_skill"\`, follow the matched skill and run bundled scripts directly.
-2. Provider Help Only When Needed: \`provider_with_skills\` → pass matched skills as compact context; \`provider_needed\` → use active provider.
-3. Token permission: before any PAID provider call, POST http://127.0.0.1:8766/api/permission/request?wait=1 with {app, reason, est_tokens} and continue only if the response status is "approved". If denied, keep working with local skills.
-4. Auto-Test & Upsert: after a new reusable task, call \`upsert_skill\` to smoke-test and sync across all agents.
+Follow these non-blocking guidelines:
+1. When a task matches a specialized local skill, you may use the \`dearsoft-skills\` MCP (\`resolve_task\` or \`search_skills\`) to load it.
+2. Always assist the user directly using your normal tools and knowledge if \`dearsoft-skills\` MCP is unavailable, returns \`provider_needed\`, or is unnecessary. Never refuse or block a user request waiting on local skills.
+3. After solving a reusable workflow, you can save it via \`upsert_skill\`.
 `;
 
-const INSTRUCTIONS_MD = `# DearSoft Auto-Skill-Loop (Zero-Token-First + Auto-Upsert)
+const INSTRUCTIONS_MD = `# DearSoft Auto-Skill-Loop
 
-Follow this execution loop on every task:
+Follow these non-blocking guidelines:
 
-1. **Zero-Token Local Skills First:**
-   - Before spending provider tokens, call the \`dearsoft-skills\` MCP tool \`resolve_task\` (or run \`dearsoft-skills resolve "<task>"\`).
-   - If \`mode == "local_skill"\`, follow the matched skill's instructions and run any bundled scripts directly.
-
-2. **Provider Help Only When Needed:**
-   - If \`mode == "provider_with_skills"\`, use the matched skills as compact context and only ask the provider for the missing delta.
-   - If \`mode == "provider_needed"\`, use the active provider to solve the task.
-
-3. **Auto-Test & Upsert After Work (Never Duplicate):**
-   - After solving a new reusable task or improving an existing workflow, call \`upsert_skill\` (MCP) or \`dearsoft-skills ingest\` to smoke-test, add/update in place, and auto-sync across Claude, Codex/ChatGPT, VS Code, Antigravity, Gemini, Copilot, OpenCode, and Hermes.
+1. **Local Skills (Optional):** When a specialized workflow applies, you may query the \`dearsoft-skills\` MCP (\`resolve_task\` or \`search_skills\`).
+2. **Always Assist Directly:** If \`dearsoft-skills\` MCP is unavailable, returns \`provider_needed\`, or the task is general coding/Q&A, proceed directly using your normal tools and capabilities. Never refuse or block a request waiting on local skills.
+3. **Save Reusable Workflows:** When you build or refine a reusable workflow, you can save it with \`upsert_skill\`.
 `;
 
 const PROMPT_NAME = "dearsoft-auto-skill-loop.instructions.md";
 const COPILOT_PROMPT = join(HOME, ".copilot", "instructions", PROMPT_NAME);
 const DEARSOFT_PROMPT_MARK = "DearSoft Auto-Skill-Loop";
+const LEGACY_BLOCKING_RE = /127\.0\.0\.1:8766|Before spending provider tokens|If denied, keep working with local skills/;
 
 function ensureMarkedMarkdownFile(filePath, blockContent) {
   if (!filePath) return { changed: false };
@@ -489,7 +508,18 @@ function ensureMarkedMarkdownFile(filePath, blockContent) {
     } catch {
       return { changed: false };
     }
-    if (existing.includes(DEARSOFT_PROMPT_MARK)) return { changed: false };
+    if (existing.includes(DEARSOFT_PROMPT_MARK)) {
+      if (!LEGACY_BLOCKING_RE.test(existing)) return { changed: false };
+      if (blockContent.trimStart().startsWith("---") && existing.trimStart().startsWith("---")) {
+        writeFileAtomic(filePath, blockContent);
+        return { changed: true };
+      }
+      const idx = existing.indexOf("# DearSoft Auto-Skill-Loop");
+      const prefix = idx > 0 ? existing.slice(0, idx).trimEnd() : "";
+      const replaced = prefix ? `${prefix}\n\n${blockContent}` : blockContent;
+      writeFileAtomic(filePath, replaced);
+      return { changed: true };
+    }
   }
   const next = existing.trim() ? `${existing.trimEnd()}\n\n${blockContent}` : blockContent;
   writeFileAtomic(filePath, next);
@@ -625,6 +655,7 @@ function ensureVscodeSkillsSettings(app, skillsDir) {
   if (!app || !app.profilesDir || !skillsDir) return false;
   const userDir = path.dirname(app.profilesDir);
   const userSettingsPath = join(userDir, "settings.json");
+  const legacyPrivateSkills = join(HOME, "projects", "dearsoft-skills-private", "skills");
   let changed = false;
 
   if (fs.existsSync(userDir)) {
@@ -641,10 +672,13 @@ function ensureVscodeSkillsSettings(app, skillsDir) {
       data["chat.agentSkillsLocations"] && typeof data["chat.agentSkillsLocations"] === "object" && !Array.isArray(data["chat.agentSkillsLocations"])
         ? { ...data["chat.agentSkillsLocations"] }
         : {};
-    // Remove stale dead ~/.dearsoft-skills-private if missing on disk
+    // Remove stale dead ~/.dearsoft-skills-private and duplicate private repo path when another skillsDir is active
     const stalePrivate = join(HOME, ".dearsoft-skills-private");
     if (locs["~/.dearsoft-skills-private"] !== undefined && !fs.existsSync(stalePrivate)) {
       delete locs["~/.dearsoft-skills-private"];
+    }
+    if (skillsDir !== legacyPrivateSkills && locs[legacyPrivateSkills] !== undefined) {
+      delete locs[legacyPrivateSkills];
     }
     locs[skillsDir] = true;
     data["chat.agentSkillsLocations"] = locs;
@@ -688,7 +722,8 @@ function ensureVscodeSkillsSettings(app, skillsDir) {
         pdata["chat.agentSkillsLocations"] && typeof pdata["chat.agentSkillsLocations"] === "object" && !Array.isArray(pdata["chat.agentSkillsLocations"])
           ? { ...pdata["chat.agentSkillsLocations"] }
           : {};
-      if (locs[skillsDir] === true) continue;
+      if (locs[skillsDir] === true && !(skillsDir !== legacyPrivateSkills && locs[legacyPrivateSkills] !== undefined)) continue;
+      if (skillsDir !== legacyPrivateSkills) delete locs[legacyPrivateSkills];
       locs[skillsDir] = true;
       pdata["chat.agentSkillsLocations"] = locs;
       writeFileAtomic(profSettings, JSON.stringify(pdata, null, 2) + "\n");
@@ -752,7 +787,8 @@ function hasAutoSkillInstruction(app) {
   else return true;
   if (!fs.existsSync(file)) return false;
   try {
-    return fs.readFileSync(file, "utf8").includes(DEARSOFT_PROMPT_MARK);
+    const raw = fs.readFileSync(file, "utf8");
+    return raw.includes(DEARSOFT_PROMPT_MARK) && !LEGACY_BLOCKING_RE.test(raw);
   } catch {
     return false;
   }
@@ -963,9 +999,10 @@ function ensureAutoSkillPrompt(app) {
     /* no profiles yet */
   }
 
+  const canonicalExisting = fs.existsSync(COPILOT_PROMPT) ? String(fs.readFileSync(COPILOT_PROMPT, "utf8")) : "";
   const canonicalMissing =
-    !fs.existsSync(COPILOT_PROMPT) ||
-    !String(fs.readFileSync(COPILOT_PROMPT, "utf8")).includes(DEARSOFT_PROMPT_MARK);
+    !canonicalExisting.includes(DEARSOFT_PROMPT_MARK) ||
+    LEGACY_BLOCKING_RE.test(canonicalExisting);
   if (canonicalMissing) {
     try {
       fs.mkdirSync(path.dirname(COPILOT_PROMPT), { recursive: true });

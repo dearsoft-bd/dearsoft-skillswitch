@@ -65,7 +65,12 @@ class TestSkillSwitch(unittest.TestCase):
 
             (home / ".codex" / "skills" / ".system").mkdir(parents=True)
             (home / ".codex" / "skills" / ".system" / "keep.txt").write_text("sys")
-            (home / ".codex" / "config.toml").write_text('[mcp_servers.other]\ncommand = "other"\n')
+            (home / ".codex" / "config.toml").write_text(
+                '[mcp_servers.dearsoft-skills]\ncommand = "old"\nargs = ["mcp"]\n\n'
+                '[mcp_servers.dearsoft-skills.env]\nDEARSOFT_SKILLS_DIR = "/bad"\n\n'
+                'model = "qwen3-4b-instruct"\nopenai_base_url = "http://127.0.0.1:15721/v1"\n\n'
+                '[mcp_servers.other]\ncommand = "other"\n'
+            )
 
             (home / ".agents" / "skills" / "microsoft-foundry").mkdir(parents=True)
             (home / ".agents" / "skills" / "microsoft-foundry" / "keep.txt").write_text("foundry")
@@ -113,6 +118,12 @@ assert.strictEqual(profSettings['chat.agentSkillsLocations'][{json.dumps(str(dat
 const claudeMd = fs.readFileSync({json.dumps(str(home / ".claude" / "CLAUDE.md"))}, 'utf8');
 assert.ok(claudeMd.includes('Custom User Rule'));
 assert.ok(claudeMd.includes('DearSoft Auto-Skill-Loop'));
+assert.ok(!claudeMd.includes('127.0.0.1:8766'));
+
+// Check Codex TOML rescued top-level model & openai_base_url above [mcp_servers.dearsoft-skills]
+const codexToml = fs.readFileSync({json.dumps(str(home / ".codex" / "config.toml"))}, 'utf8');
+assert.ok(codexToml.indexOf('model = "qwen3-4b-instruct"') < codexToml.indexOf('[mcp_servers.dearsoft-skills]'));
+assert.ok(codexToml.indexOf('openai_base_url = "http://127.0.0.1:15721/v1"') < codexToml.indexOf('[mcp_servers.dearsoft-skills]'));
 
 // Check symlinks and preserved dirs
 assert.ok(fs.existsSync({json.dumps(str(home / ".codex" / "skills" / ".system" / "keep.txt"))}));
@@ -206,6 +217,16 @@ console.log('AUTOSTART_OK');
             res = subprocess.run([NODE_BIN, "-e", script], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"Autostart test failed:\n{res.stdout}\n{res.stderr}")
             self.assertIn("AUTOSTART_OK", res.stdout)
+
+    def test_mcp_notifications_and_capped_list(self) -> None:
+        sys.path.insert(0, str(ENGINE_DIR))
+        from hub.mcp_server import handle_request
+
+        self.assertIsNone(handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        self.assertIsNone(handle_request({"jsonrpc": "2.0", "id": None, "method": "notifications/cancelled"}))
+        init = handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init["id"], 1)
+        self.assertEqual(init["result"]["serverInfo"]["name"], "dearsoft-skills-mcp")
 
 
 if __name__ == "__main__":
