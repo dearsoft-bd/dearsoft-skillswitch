@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.8.1 — 2026-12-14
+
+### Added
+
+- A visible navigation bar for Dashboard, Provider routing, Configuration profiles, and Usage.
+- Direct, Routing, and Aggregation connection modes for the authenticated local provider gateway.
+- A persistent failover queue with move-up/move-down ordering.
+- Aggregated model IDs in the form `dearsoft/<provider-id>/<model-id>`.
+- OpenAI-compatible Chat Completions and Anthropic Messages gateway endpoints on loopback port 8768.
+- Local gateway access keys generated in memory and shown only after the provider store is unlocked.
+- The desktop app starts the packaged provider daemon and asks before paid-provider requests when Token gate is enabled.
+
+### Improved
+
+- Routing mode tries providers in saved queue order and retries after upstream connection failures, 408, 401, 403, 429, or 5xx responses.
+- The Debian package includes the daemon source and requires Python 3.
+- The token permission service remains available while the gate is off and approves requests according to that explicit setting.
+
+### Compatibility and limitations
+
+- The gateway is global, not configured separately for each AI client. Set a supported client's base URL to `http://127.0.0.1:8768/v1` and use the local gateway key.
+- Aggregation model IDs must use the `dearsoft/<provider-id>/<model-id>` form. Aggregation does not provide failover.
+- Provider credentials remain in the existing vault. The generated gateway key is held in daemon memory and changes when the daemon restarts.
+- The gateway buffers each upstream response before returning it; it does not provide live token streaming or per-provider circuit-breaker health.
+- Provider token totals and costs are still unavailable and are not estimated.
+
 ## 1.8.0 — 2026-12-13
 
 ### Added

@@ -22,6 +22,7 @@ function createPermissionBroker({ port = DEFAULT_PORT, timeoutMs = DEFAULT_TIMEO
   const pending = new Map();
   const history = [];
   let server = null;
+  let enabled = true;
 
   const emit = (event) => {
     if (typeof onChange === "function") onChange(event);
@@ -123,6 +124,7 @@ function createPermissionBroker({ port = DEFAULT_PORT, timeoutMs = DEFAULT_TIMEO
           } catch {
             return send(400, { error: "invalid_json" });
           }
+          if (!enabled) return send(200, { app: payload.app || "unknown", status: "approved", detail: "token gate is off" });
           const item = request(payload);
           const wait = url.searchParams.get("wait") === "1";
           if (!wait) return send(202, serialize(item));
@@ -151,7 +153,14 @@ function createPermissionBroker({ port = DEFAULT_PORT, timeoutMs = DEFAULT_TIMEO
     }
   }
 
-  return { start, stop, request, approve, listPending, history: () => history.slice(0, 50) };
+  function setEnabled(value) {
+    enabled = Boolean(value);
+    if (!enabled) {
+      for (const item of pending.values()) approve(item.id, true);
+    }
+  }
+
+  return { start, stop, setEnabled, request, approve, listPending, history: () => history.slice(0, 50) };
 }
 
 module.exports = { createPermissionBroker };

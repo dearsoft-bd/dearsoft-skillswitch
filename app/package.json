@@ -1,7 +1,7 @@
 {
   "name": "dearsoft-skillswitch",
   "productName": "DearSoft Skill Switch",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "private": true,
   "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
   "author": "DearSoft <support@dearsoft.com.bd>",
@@ -52,6 +52,7 @@
       "category": "Utility",
       "priority": "optional",
       "depends": [
+        "python3",
         "libgtk-3-0",
         "libnotify4",
         "libnss3",
@@ -89,6 +90,10 @@
       {
         "from": "resources/engine",
         "to": "engine"
+      },
+      {
+        "from": "../daemon/dearsoft_skillsd",
+        "to": "daemon/dearsoft_skillsd"
       }
     ]
   }

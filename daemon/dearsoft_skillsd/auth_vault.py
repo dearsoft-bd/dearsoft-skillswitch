@@ -1,7 +1,7 @@
 """Authentication & secret vault for dearsoft-skillsd.
 
 Login issues a short-lived local bearer session token (``sess_...``) used for
-UI <-> daemon IPC over 127.0.0.1:8765. Long-lived secrets (provider API keys,
+UI <-> daemon IPC over loopback (8765 standalone, 8768 packaged desktop). Long-lived secrets (provider API keys,
 the DearSoft ``ds_...`` account key) are stored **exclusively** in the OS
 Keyring (Secret Service / libsecret on Linux, Keychain on macOS, DPAPI on
 Windows). When no keyring is available (headless SSH) we fall back to an

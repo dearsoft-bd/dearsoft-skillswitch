@@ -151,6 +151,93 @@ class Store:
             ).fetchone()
         return self._row_provider(row) if row else None
 
+    def routing_config(self) -> Dict[str, Any]:
+        """Return the saved connection mode, failover queue, and aggregation roster."""
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM providers WHERE enabled=1 ORDER BY priority, id").fetchall()
+            settings = {
+                row["key"]: row["value"]
+                for row in self._conn.execute(
+                    "SELECT key, value FROM daemon_settings WHERE key IN "
+                    "('connection_mode', 'routing_queue', 'aggregation_roster')"
+                ).fetchall()
+            }
+            active = self._conn.execute(
+                "SELECT value FROM daemon_settings WHERE key='active_provider_id'"
+            ).fetchone()
+        providers = [self._row_provider(row) for row in rows]
+        valid_ids = {provider["id"] for provider in providers}
+        try:
+            queue = json.loads(settings.get("routing_queue", "[]"))
+        except (TypeError, ValueError):
+            queue = []
+        try:
+            roster = json.loads(settings.get("aggregation_roster", "[]"))
+        except (TypeError, ValueError):
+            roster = []
+        queue = [pid for pid in queue if pid in valid_ids]
+        roster = [pid for pid in roster if pid in valid_ids]
+        queue.extend(provider["id"] for provider in providers if provider["id"] not in queue)
+        return {
+            "mode": settings.get("connection_mode", "routing"),
+            "queue": queue,
+            "aggregation": roster,
+            "default_provider_id": active["value"] if active and active["value"] in valid_ids else None,
+            "providers": providers,
+        }
+
+
+    def set_routing_config(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist mode/queue/aggregation order after validating provider references."""
+        if not isinstance(data, dict):
+            raise ValueError("routing settings must be an object")
+        mode = str(data.get("mode", "")).strip()
+        if mode not in ("direct", "routing", "aggregation"):
+            raise ValueError("mode must be direct, routing, or aggregation")
+        queue = data.get("queue", [])
+        aggregation = data.get("aggregation", [])
+        if not isinstance(queue, list) or len(queue) > 100:
+            raise ValueError("queue must be a list of up to 100 provider ids")
+        if not isinstance(aggregation, list) or len(aggregation) > 100:
+            raise ValueError("aggregation must be a list of up to 100 provider ids")
+        with self._lock:
+            enabled = {
+                row["id"] for row in self._conn.execute(
+                    "SELECT id FROM providers WHERE enabled=1"
+                ).fetchall()
+            }
+            for name, ids in (("queue", queue), ("aggregation", aggregation)):
+                if any(not isinstance(pid, str) or pid not in enabled for pid in ids):
+                    raise ValueError(f"{name} contains a missing or disabled provider")
+                if len(set(ids)) != len(ids):
+                    raise ValueError(f"{name} contains duplicate provider ids")
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                for key, value in (
+                    ("connection_mode", mode),
+                    ("routing_queue", json.dumps(queue)),
+                    ("aggregation_roster", json.dumps(aggregation)),
+                ):
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO daemon_settings (key, value) VALUES (?, ?)",
+                        (key, value),
+                    )
+                ordered_queue = list(queue) + [
+                    row["id"] for row in self._conn.execute(
+                        "SELECT id FROM providers WHERE enabled=1 ORDER BY priority, id"
+                    ).fetchall() if row["id"] not in queue
+                ]
+                for index, provider_id in enumerate(ordered_queue, start=1):
+                    self._conn.execute(
+                        "UPDATE providers SET priority=? WHERE id=?",
+                        (index * 10, provider_id),
+                    )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return self.routing_config()
+
     def activate_provider(self, provider_id: Optional[str], model: Optional[str] = None) -> Dict[str, Any]:
         """Select a preferred provider/model without disabling fallback providers."""
         clean_id = str(provider_id or "").strip()

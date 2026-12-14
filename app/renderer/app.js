@@ -40,6 +40,16 @@ const els = {
   usageRefresh: document.getElementById("usageRefresh"),
   usageSummary: document.getElementById("usageSummary"),
   usageProviderBreakdown: document.getElementById("usageProviderBreakdown"),
+  routingModeStatus: document.getElementById("routingModeStatus"),
+  connectionModeTools: document.getElementById("connectionModeTools"),
+  connectionModeDescription: document.getElementById("connectionModeDescription"),
+  routingQueuePanel: document.getElementById("routingQueuePanel"),
+  routingQueue: document.getElementById("routingQueue"),
+  aggregationRosterPanel: document.getElementById("aggregationRosterPanel"),
+  aggregationRoster: document.getElementById("aggregationRoster"),
+  gatewayUrl: document.getElementById("gatewayUrl"),
+  gatewayToken: document.getElementById("gatewayToken"),
+  copyGatewayConfig: document.getElementById("copyGatewayConfig"),
   ghStatus: document.getElementById("ghStatus"),
   ghGuide: document.getElementById("ghGuide"),
   ghToken: document.getElementById("ghToken"),
@@ -80,6 +90,7 @@ let busy = false;
 let managedProviders = [];
 let configurationProfiles = [];
 let activeProvider = null;
+let routingConfig = { mode: "routing", queue: [], aggregation: [] };
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -355,6 +366,62 @@ function renderConfigurationProfiles(profiles) {
     </article>`).join("") : '<p class="empty">No saved configuration snapshots yet.</p>';
 }
 
+function renderRoutingConfig(providers) {
+  const enabled = providers.filter((provider) => provider.enabled);
+  const ids = new Set(enabled.map((provider) => provider.id));
+  routingConfig.queue = (routingConfig.queue || []).filter((id) => ids.has(id));
+  enabled.forEach((provider) => { if (!routingConfig.queue.includes(provider.id)) routingConfig.queue.push(provider.id); });
+  routingConfig.aggregation = (routingConfig.aggregation || []).filter((id) => ids.has(id));
+  const descriptions = {
+    direct: "Use the selected provider only. No provider failover is attempted.",
+    routing: "Try providers in queue order. If one fails, continue to the next eligible provider.",
+    aggregation: "Route a selected model to its provider with dearsoft/<provider-id>/<model-id>.",
+  };
+  const mode = descriptions[routingConfig.mode] ? routingConfig.mode : "routing";
+  routingConfig.mode = mode;
+  els.gatewayToken.value = routingConfig.gateway_token || "";
+  els.routingModeStatus.textContent = mode[0].toUpperCase() + mode.slice(1) + " mode";
+  els.connectionModeDescription.textContent = descriptions[mode];
+  els.connectionModeTools.querySelectorAll("[data-connection-mode]").forEach((button) => {
+    const selected = button.dataset.connectionMode === mode;
+    button.setAttribute("aria-selected", String(selected));
+    button.classList.toggle("selected", selected);
+  });
+  els.routingQueuePanel.hidden = mode !== "routing";
+  els.aggregationRosterPanel.hidden = mode !== "aggregation";
+  els.routingQueue.innerHTML = routingConfig.queue.length ? routingConfig.queue.map((id, index) => {
+    const provider = enabled.find((item) => item.id === id);
+    if (!provider) return "";
+    return '<article class="routing-queue-item"><span class="queue-rank">P' + (index + 1) +
+      '</span><div><strong>' + esc(provider.display_name) + '</strong><span>' +
+      esc(provider.default_model || "No default model") + " · " + esc(provider.tier) +
+      '</span></div><span class="queue-health">' + (provider.has_api_key ? "Configured" : "Needs API key") +
+      '</span><div class="queue-actions"><button type="button" class="ghost small" data-queue-move="up" data-queue-id="' +
+      esc(id) + '" aria-label="Move provider up" ' + (index === 0 ? "disabled" : "") +
+      '>↑</button><button type="button" class="ghost small" data-queue-move="down" data-queue-id="' +
+      esc(id) + '" aria-label="Move provider down" ' + (index === routingConfig.queue.length - 1 ? "disabled" : "") +
+      '>↓</button></div></article>';
+  }).join("") : '<p class="empty">Add and enable a provider profile to build the failover queue.</p>';
+  els.aggregationRoster.innerHTML = enabled.length ? enabled.map((provider) =>
+    '<label class="aggregation-provider"><input type="checkbox" data-aggregation-provider="' + esc(provider.id) + '" ' +
+    (routingConfig.aggregation.includes(provider.id) ? "checked" : "") + ' /><span><strong>' +
+    esc(provider.display_name) + '</strong><small>' +
+    ((provider.models || []).map(esc).join(", ") || "No models configured") + '</small></span></label>'
+  ).join("") : '<p class="empty">Add an enabled provider profile to aggregate its models.</p>';
+}
+
+async function persistRoutingConfig() {
+  const result = await window.skillSwitch.saveRoutingConfig(routingConfig);
+  if (!result.ok) {
+    providerStoreMessage("Could not save connection mode: " + result.error, true);
+    return false;
+  }
+  routingConfig = result.data;
+  renderRoutingConfig(managedProviders);
+  providerStoreMessage("Connection mode and provider order saved.");
+  return true;
+}
+
 async function loadManagedProviders() {
   const result = await window.skillSwitch.providerProfiles();
   if (!result.ok) {
@@ -364,21 +431,64 @@ async function loadManagedProviders() {
     return;
   }
   setProviderStoreConnected(true);
-  const [activeResult, usageResult] = await Promise.all([
+  const [activeResult, usageResult, routingResult] = await Promise.all([
     window.skillSwitch.activeProvider(),
     window.skillSwitch.providerUsage(),
+    window.skillSwitch.routingConfig(),
   ]);
   activeProvider = activeResult.ok ? activeResult.data : null;
+  if (routingResult.ok) routingConfig = routingResult.data;
   renderManagedProviders(result.data);
   renderQuickSwitch(result.data);
+  renderRoutingConfig(result.data);
   if (usageResult.ok) renderProviderUsage(usageResult.data);
   const snapshots = await window.skillSwitch.configurationProfiles();
   if (snapshots.ok) renderConfigurationProfiles(snapshots.data);
   else providerStoreMessage(`Could not load configuration snapshots: ${snapshots.error}`, true);
 }
 
+els.connectionModeTools.addEventListener("click", async (event) => {
+  const modeButton = event.target.closest("[data-connection-mode]");
+  if (modeButton) {
+    routingConfig.mode = modeButton.dataset.connectionMode;
+    await persistRoutingConfig();
+    return;
+  }
+  const moveButton = event.target.closest("[data-queue-move]");
+  if (!moveButton) return;
+  const index = routingConfig.queue.indexOf(moveButton.dataset.queueId);
+  const next = index + (moveButton.dataset.queueMove === "up" ? -1 : 1);
+  if (index < 0 || next < 0 || next >= routingConfig.queue.length) return;
+  [routingConfig.queue[index], routingConfig.queue[next]] = [routingConfig.queue[next], routingConfig.queue[index]];
+  await persistRoutingConfig();
+});
+
+els.connectionModeTools.addEventListener("change", async (event) => {
+  const checkbox = event.target.closest("[data-aggregation-provider]");
+  if (!checkbox) return;
+  const id = checkbox.dataset.aggregationProvider;
+  const updated = checkbox.checked
+    ? [...new Set([...routingConfig.aggregation, id])]
+    : routingConfig.aggregation.filter((item) => item !== id);
+  if (routingConfig.mode === "aggregation" && !updated.length) {
+    checkbox.checked = true;
+    providerStoreMessage("Aggregation needs at least one provider.", true);
+    return;
+  }
+  routingConfig.aggregation = updated;
+  await persistRoutingConfig();
+});
+
+els.copyGatewayConfig.addEventListener("click", async () => {
+  const text = "OPENAI_BASE_URL=" + els.gatewayUrl.value + "\nOPENAI_API_KEY=" + els.gatewayToken.value +
+    "\nANTHROPIC_BASE_URL=" + els.gatewayUrl.value + "\nANTHROPIC_AUTH_TOKEN=" + els.gatewayToken.value;
+  const copied = await window.skillSwitch.copyText(text);
+  providerStoreMessage(copied ? "Gateway URL and access key copied." : "Could not copy gateway settings.", !copied);
+});
+
 function setProviderStoreConnected(connected, message) {
   els.managedProviderTools.hidden = !connected;
+  if (!connected) els.gatewayToken.value = "";
   els.providerStoreDisconnect.hidden = !connected;
   els.providerStoreConnect.disabled = connected;
   els.providerStoreStatus.textContent = message || (connected ? "Connected to the local provider store" : "Not connected");

@@ -1,6 +1,7 @@
 """dearsoft-skillsd daemon lifecycle: authenticated REST + SSE control API.
 
-Endpoints (all under 127.0.0.1:8765):
+Control API and local provider gateway on 127.0.0.1 (8765 by default;
+the packaged desktop app uses 8768 to coexist with an existing daemon):
   POST /api/auth/login        -> {token, profile, expires_at}
   POST /api/auth/logout
   GET  /api/guard/status      -> engine + per-app guard status
@@ -50,13 +51,18 @@ class Daemon:
         self._watcher = None
         self._registry = {}
         self._providers = None
+        self._gateway = None
         self._connect_adapters()
         try:
             from .providers.registry import ProviderRegistry
 
             self._providers = ProviderRegistry(self.store, self.vault)
+            from .providers.gateway import ProviderGateway
+
+            self._gateway = ProviderGateway(self.store, self.vault)
         except Exception:
             self._providers = None
+            self._gateway = None
 
     def _connect_adapters(self) -> None:
         """Wire the adapter registry + watcher so enforce/rollback work."""
@@ -209,6 +215,34 @@ class Daemon:
                 return public
 
             def do_POST(self):
+                if self.path in ("/v1/chat/completions", "/v1/messages"):
+                    if daemon._gateway is None or not daemon._gateway.authorized(
+                        self.headers.get("Authorization", ""),
+                        self.headers.get("x-api-key", "") or self.headers.get("api-key", ""),
+                    ):
+                        self._send(401, {"error": "gateway_auth_required"})
+                        return
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        if length < 1 or length > 10 * 1024 * 1024:
+                            self._send(413, {"error": "request_body_too_large"})
+                            return
+                        data = json.loads(self.rfile.read(length))
+                        if not isinstance(data, dict):
+                            raise ValueError("request body must be an object")
+                        status, headers, body, _provider_id = daemon._gateway.forward(
+                            self.path, data, {key.lower(): value for key, value in self.headers.items()}
+                        )
+                        self.send_response(status)
+                        for key, value in headers.items():
+                            if key.lower() in ("content-type", "retry-after", "x-request-id", "cache-control"):
+                                self.send_header(key, value)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                        self._send(400, {"error": "invalid_request_body"})
+                    return
                 if self.path == "/api/auth/login":
                     data = self._body()
                     try:
@@ -312,8 +346,20 @@ class Daemon:
                     self._send(404, {"error": "not_found"})
 
             def do_GET(self):
+                if self.path == "/v1/models":
+                    if daemon._gateway is None or not daemon._gateway.authorized(
+                        self.headers.get("Authorization", ""),
+                        self.headers.get("x-api-key", "") or self.headers.get("api-key", ""),
+                    ):
+                        self._send(401, {"error": "gateway_auth_required"})
+                    else:
+                        self._send(200, daemon._gateway.models())
+                    return
                 if self.path == "/api/guard/status":
                     self._send(200, daemon.guard_status())
+                    return
+                if self.path == "/api/version":
+                    self._send(200, {"service": "dearsoft-skillsd", "api_version": 2})
                     return
                 if self.path == "/api/metrics/savings":
                     self._send(200, daemon.store.savings_summary())
@@ -328,6 +374,17 @@ class Daemon:
                         return
                     provider = daemon.store.active_provider()
                     self._send(200, self._public_provider(provider) if provider else None)
+                    return
+                if self.path == "/api/routing/config":
+                    if self._auth() is None:
+                        return
+                    if daemon._gateway is None:
+                        self._send(503, {"error": "provider_gateway_unavailable"})
+                        return
+                    config = daemon.store.routing_config()
+                    config["providers"] = [self._public_provider(p, include_key_ref=False) for p in config["providers"]]
+                    config["gateway_token"] = daemon._gateway.token()
+                    self._send(200, config)
                     return
                 if self.path == "/api/providers/export":
                     if self._auth() is None:
@@ -422,6 +479,18 @@ class Daemon:
 
             def do_PUT(self):
                 if self._auth() is None:
+                    return
+                if self.path == "/api/routing/config":
+                    if daemon._gateway is None:
+                        self._send(503, {"error": "provider_gateway_unavailable"})
+                        return
+                    try:
+                        config = daemon.store.set_routing_config(self._body())
+                        config["providers"] = [self._public_provider(p, include_key_ref=False) for p in config["providers"]]
+                        config["gateway_token"] = daemon._gateway.token()
+                        self._send(200, config)
+                    except (TypeError, ValueError) as exc:
+                        self._send(400, {"error": str(exc)})
                     return
                 if self.path == "/api/providers/active":
                     data = self._body()

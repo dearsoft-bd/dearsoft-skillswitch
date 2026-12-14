@@ -34,6 +34,8 @@ let selfTimer = null;
 let lastDetect = null;
 let lastSelfCheck = null;
 let providerStoreSession = null;
+let providerDaemonProcess = null;
+let providerDaemonStartPromise = null;
 const activity = [];
 
 const detectStateFile = () => path.join(app.getPath("userData"), "auto-detect.json");
@@ -63,20 +65,24 @@ function decryptKey(stored) {
   return "";
 }
 
-async function providerStoreRequest(route, options = {}) {
+async function providerStoreRequest(route, options = {}, retriedDaemon = false) {
   if (!providerStoreSession && route !== "/api/auth/login") return { ok: false, error: "not_connected" };
   const headers = { Accept: "application/json" };
   if (providerStoreSession) headers.Authorization = `Bearer ${providerStoreSession}`;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(`http://127.0.0.1:8765${route}`, {
+    response = await fetch(`http://127.0.0.1:8768${route}`, {
       method: options.method || "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: AbortSignal.timeout(10000),
     });
   } catch (error) {
+    if (route === "/api/auth/login" && !retriedDaemon) {
+      await startProviderDaemon();
+      return providerStoreRequest(route, options, true);
+    }
     return { ok: false, error: error.name === "TimeoutError" ? "daemon_timeout" : "daemon_unavailable" };
   }
   let payload = {};
@@ -84,6 +90,54 @@ async function providerStoreRequest(route, options = {}) {
   if (response.status === 401 && route !== "/api/auth/login") providerStoreSession = null;
   if (!response.ok) return { ok: false, error: payload.error || `http_${response.status}` };
   return { ok: true, data: payload };
+}
+
+function canConnectProviderDaemon() {
+  return fetch("http://127.0.0.1:8768/api/version", { signal: AbortSignal.timeout(700) })
+    .then((response) => response.json())
+    .then((payload) => payload.service === "dearsoft-skillsd" && payload.api_version >= 2)
+    .catch(() => false);
+}
+
+async function startProviderDaemon() {
+  if (providerDaemonStartPromise) return providerDaemonStartPromise;
+  providerDaemonStartPromise = (async () => {
+    if (await canConnectProviderDaemon()) return true;
+    const resources = process.resourcesPath;
+    const daemonRoot = app.isPackaged ? path.join(resources, "daemon") : path.resolve(__dirname, "../daemon");
+    const engineRoot = app.isPackaged ? path.join(resources, "engine") : path.join(__dirname, "resources", "engine");
+    const python = process.platform === "win32" && app.isPackaged
+      ? path.join(engineRoot, "win-python", "python.exe")
+      : (process.platform === "win32" ? "python" : "python3");
+    try {
+      providerDaemonProcess = spawn(python, ["-m", "dearsoft_skillsd.app"], {
+        cwd: daemonRoot,
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: {
+          ...process.env,
+          DEARSOFT_SKILLSWITCH_HOST: "127.0.0.1",
+          DEARSOFT_SKILLSWITCH_PORT: "8768",
+          PYTHONPATH: [daemonRoot, engineRoot, process.env.PYTHONPATH || ""].filter(Boolean).join(path.delimiter),
+        },
+      });
+      providerDaemonProcess.once("error", () => { providerDaemonProcess = null; });
+      providerDaemonProcess.unref();
+      for (let attempt = 0; attempt < 24; attempt += 1) {
+        if (await canConnectProviderDaemon()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } catch {
+      providerDaemonProcess = null;
+    }
+    return false;
+  })();
+  try {
+    return await providerDaemonStartPromise;
+  } finally {
+    providerDaemonStartPromise = null;
+  }
 }
 
 const GITHUB_REPO = "https://github.com/dearsoft-bd/dearsoft-skills-engine";
@@ -332,7 +386,8 @@ function startTokenGate() {
       },
     });
   }
-  if (settings.tokenGate !== false) broker.start();
+  broker.setEnabled(settings.tokenGate !== false);
+  broker.start();
 }
 
 function permissionSnapshot() {
@@ -486,8 +541,8 @@ function registerIpc() {
   ipcMain.handle("ss:setTokenGate", (_e, on) => {
     saveSettings({ ...loadSettings(), tokenGate: Boolean(on) });
     if (!broker) startTokenGate();
-    if (on) broker.start();
-    else broker.stop();
+    broker.setEnabled(Boolean(on));
+    broker.start();
     pushEvent({ type: "token_gate", ok: Boolean(on), detail: on ? "on" : "off", at: new Date().toISOString() });
     return { ...engine.snapshot(), activity, permissions: permissionSnapshot() };
   });
@@ -594,6 +649,11 @@ function registerIpc() {
   });
   ipcMain.handle("ss:providerProfiles", async () => providerStoreRequest("/api/providers"));
   ipcMain.handle("ss:activeProvider", async () => providerStoreRequest("/api/providers/active"));
+  ipcMain.handle("ss:routingConfig", async () => providerStoreRequest("/api/routing/config"));
+  ipcMain.handle("ss:saveRoutingConfig", async (_e, config) => {
+    if (!config || typeof config !== "object" || Array.isArray(config)) return { ok: false, error: "invalid_routing_config" };
+    return providerStoreRequest("/api/routing/config", { method: "PUT", body: config });
+  });
   ipcMain.handle("ss:activateProvider", async (_e, id, model) => {
     const cleanId = String(id || "").trim();
     const cleanModel = String(model || "").trim();
@@ -848,6 +908,7 @@ if (!headlessRun && !app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
   app.whenReady().then(() => {
     startEngine();
+    startProviderDaemon();
     startTokenGate();
     registerIpc();
     if (isEnforceAll) {

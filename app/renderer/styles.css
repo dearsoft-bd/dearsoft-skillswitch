@@ -52,6 +52,9 @@ body {
 .brand p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 
 .topbar-actions { display: flex; align-items: center; gap: 16px; }
+.main-nav { display: flex; gap: 8px; padding: 8px 24px; border-bottom: 1px solid var(--border); background: var(--bg-soft); }
+.main-nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 10px; border-radius: 8px; }
+.main-nav a:hover { color: var(--text); background: var(--card-hover); }
 
 button {
   font: inherit;
@@ -204,6 +207,9 @@ button.small { padding: 5px 12px; font-size: 12px; }
   .content { grid-template-columns: 1fr; }
   .activity { max-height: 260px; }
   .engine-val { max-width: 60vw; }
+  .main-nav { overflow-x: auto; white-space: nowrap; padding-inline: 12px; }
+  .gateway-connection { grid-template-columns: 1fr; }
+  .gateway-connection span { grid-column: auto; }
 }
 
 .engine-count { color: #6f80a8; font-size: 12px; }
@@ -309,7 +315,26 @@ button.small { padding: 5px 12px; font-size: 12px; }
 .gh-source { margin-top: 6px; font-size: 12px; color: #6f80a8; }
 .gh-source a { color: #8fb3ff; text-decoration: none; }
 .managed-provider-panel { margin-top: 22px; padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-soft); }
-.quick-switch-panel, .usage-panel { margin-bottom: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #11111a; }
+.quick-switch-panel, .usage-panel, .routing-panel { margin-bottom: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #11111a; }
+.connection-mode-tabs { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg); }
+.connection-mode-tabs button { border: 0; padding: 7px 14px; color: var(--muted); background: transparent; }
+.connection-mode-tabs button.selected { color: var(--text); background: var(--pink); }
+.gateway-connection { display: grid; grid-template-columns: minmax(180px,1fr) minmax(180px,1fr) auto; align-items: end; gap: 8px; margin: 12px 0; }
+.gateway-connection label { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+.gateway-connection input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: 12px ui-monospace, monospace; }
+.gateway-connection span { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.mode-subpanel { margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(11, 11, 18, .55); }
+.mode-subpanel h3 { margin: 0; font-size: 13px; }
+.routing-queue, .aggregation-roster { display: grid; gap: 8px; margin-top: 10px; }
+.routing-queue-item { display: grid; grid-template-columns: 42px minmax(0,1fr) auto auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
+.routing-queue-item > div:nth-child(2) { display: grid; gap: 3px; min-width: 0; }
+.routing-queue-item > div:nth-child(2) span, .aggregation-provider small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.queue-rank { color: #d8b4fe; font: 600 12px ui-monospace, monospace; }
+.queue-health { color: var(--green); font-size: 11px; }
+.queue-actions { display: flex; gap: 4px; }
+.aggregation-provider { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); cursor: pointer; }
+.aggregation-provider span { display: grid; gap: 4px; }
+.aggregation-provider input { accent-color: var(--pink); margin-top: 3px; }
 .quick-switch-controls { display: flex; align-items: end; gap: 9px; flex-wrap: wrap; }
 .quick-switch-controls label { display: flex; flex: 1 1 200px; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
 .quick-switch-controls input, .quick-switch-controls select { width: 100%; min-width: 180px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--text); font: inherit; }

@@ -7,11 +7,13 @@ VS Code and every AI interface so the Skills Engine always executes **first**.
 
 See [work.md](./work.md) for the full master blueprint.
 
-## v1.8.0
+## v1.8.1
 
-The Electron app now manages provider profiles through the existing authenticated
-daemon, SQLite store, and secure key vault. Profile import/export omits credentials.
-See [the release notes](./CHANGELOG.md) and [feature coverage and migration notes](./docs/v1.8.0-feature-parity.md).
+The Electron app now includes a local provider gateway with Direct, Routing and
+Aggregation modes, a reorderable failover queue, and provider profiles backed by
+the authenticated daemon and secure key vault. Supported clients need the local
+gateway URL configured manually. See [the release notes](./CHANGELOG.md) and
+[v1.8.1 feature coverage](./docs/v1.8.1-feature-parity.md).
 See [platform support and release workflow](./docs/platform-support.md) for Windows, macOS, Linux, iPhone, and Android details.
 
 ## Status
@@ -30,7 +32,7 @@ See [platform support and release workflow](./docs/platform-support.md) for Wind
 ```
 daemon/                 # Python background service (extends dearsoft-skills-engine)
   dearsoft_skillsd/
-    app.py              # REST + SSE control API (127.0.0.1:8765)
+    app.py              # REST + SSE + provider gateway (127.0.0.1:8765 by default)
     auth_vault.py       # login sessions + OS Keyring + AES-256-GCM headless fallback
     index_cache.py      # warm in-memory index + Unix-socket RPC (<10ms resolve_task)
     mcp_shim.py         # stdio shim: warm socket first, cold-load fallback
@@ -64,7 +66,7 @@ cd daemon
 python3 -m pytest tests/ -q
 ```
 
-## API (127.0.0.1:8765)
+## API (127.0.0.1:8765 by default; packaged desktop uses 8768)
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|

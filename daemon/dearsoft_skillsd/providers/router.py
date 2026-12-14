@@ -54,7 +54,7 @@ class FallbackRouter:
         self.vault = vault
         self.local_llm_url = local_llm_url
 
-    def route(self, task: str) -> RouteResult:
+    def route(self, task: str, model: Optional[str] = None) -> RouteResult:
         # Tier 0 — local skills
         decision = self.index.resolve_task(task)
         if decision.get("mode") == "local_skill":
@@ -72,36 +72,43 @@ class FallbackRouter:
                 self.store.record_metric("provider_call", task=task, provider_id="local-llm")
                 return RouteResult(2, "local-llm", "local synthesis", output=out)
 
-        # A deliberate quick-switch preference runs before automatic provider
-        # selection, while the zero-token and built-in local tiers still win.
+        config = self.store.routing_config()
+        mode = config.get("mode", "routing")
         active = self.store.active_provider()
         active_id = active["id"] if active else None
-        if active and active["enabled"] and self._budget_ok(active):
-            out = self._chat(active["base_url"], task, active)
-            if out is not None:
-                self.store.record_metric("provider_call", task=task, provider_id=active_id)
-                tier = 3 if active["tier"] == "free" else 4
-                return RouteResult(tier, active_id, "selected provider", output=out)
+        providers = {p["id"]: p for p in self.store.list_providers() if p["enabled"]}
 
-        # Tier 3 — free providers
-        for prov in self._ordered():
-            if prov["id"] == active_id or prov["tier"] != "free" or not prov["enabled"]:
+        if mode == "direct":
+            candidates = [providers[active_id]] if active_id in providers else []
+        elif mode == "aggregation":
+            # Aggregated model IDs use the explicit dearsoft/<provider>/<model> form.
+            selected_id = None
+            selected_model = None
+            if isinstance(model, str) and model.startswith("dearsoft/"):
+                _, selected_id, selected_model = (model.split("/", 2) + [None])[:3]
+            roster = config.get("aggregation", [])
+            if selected_id in roster and selected_id in providers:
+                candidates = [providers[selected_id]]
+            elif active_id in roster and active_id in providers:
+                candidates = [providers[active_id]]
+            else:
+                candidates = [providers[pid] for pid in roster if pid in providers][:1]
+            if selected_model and candidates:
+                candidates[0] = {**candidates[0], "default_model": selected_model}
+        else:
+            ordered_ids = config.get("queue") or [p["id"] for p in self._ordered()]
+            candidates = [providers[pid] for pid in ordered_ids if pid in providers]
+
+        # Direct and Aggregation deliberately make one selected attempt; Routing
+        # follows the user's priority queue and falls over on provider errors.
+        for prov in candidates:
+            if prov["tier"] in ("paid-fallback", "paid") and not self._budget_ok(prov):
                 continue
             out = self._chat(prov["base_url"], task, prov)
             if out is not None:
                 self.store.record_metric("provider_call", task=task, provider_id=prov["id"])
-                return RouteResult(3, prov["id"], "free tier", output=out)
-
-        # Tier 4 — paid with budget caps
-        for prov in self._ordered():
-            if prov["id"] == active_id or prov["tier"] not in ("paid-fallback", "paid") or not prov["enabled"]:
-                continue
-            if not self._budget_ok(prov):
-                continue
-            out = self._chat(prov["base_url"], task, prov)
-            if out is not None:
-                self.store.record_metric("provider_call", task=task, provider_id=prov["id"])
-                return RouteResult(4, prov["id"], "paid fallback", output=out)
+                tier = 3 if prov["tier"] == "free" else 4
+                return RouteResult(tier, prov["id"], f"{mode} mode", output=out)
 
         # Tier 5 — safe error
         return RouteResult(5, "error", "provider_unavailable")

@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld("skillSwitch", {
   providerStoreLogout: () => ipcRenderer.invoke("ss:providerStoreLogout"),
   providerProfiles: () => ipcRenderer.invoke("ss:providerProfiles"),
   activeProvider: () => ipcRenderer.invoke("ss:activeProvider"),
+  routingConfig: () => ipcRenderer.invoke("ss:routingConfig"),
+  saveRoutingConfig: (config) => ipcRenderer.invoke("ss:saveRoutingConfig", config),
   activateProvider: (id, model) => ipcRenderer.invoke("ss:activateProvider", id, model),
   clearActiveProvider: () => ipcRenderer.invoke("ss:clearActiveProvider"),
   providerUsage: () => ipcRenderer.invoke("ss:providerUsage"),

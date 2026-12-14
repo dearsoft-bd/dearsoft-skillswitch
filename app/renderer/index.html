@@ -43,6 +43,13 @@
       </div>
     </header>
 
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="#dashboard">Dashboard</a>
+      <a href="#providers">Provider routing</a>
+      <a href="#profiles">Configuration profiles</a>
+      <a href="#usage">Usage</a>
+    </nav>
+
     <section class="engine-bar" id="engineBar">
       <div class="engine-item">
         <span class="engine-key">Skills engine</span>
@@ -79,7 +86,7 @@
       <div id="permissionList"></div>
     </section>
 
-    <main class="content">
+    <main class="content" id="dashboard">
       <section class="apps" id="apps"></section>
       <aside class="activity">
         <h2>Activity</h2>
@@ -112,13 +119,13 @@
       </div>
     </section>
 
-    <section class="providers">
+    <section class="providers" id="providers">
       <div class="section-head">
         <h2>Providers</h2>
         <span>Check that NVIDIA NIM, OpenRouter and Antigravity CLI answer from this machine.</span>
       </div>
       <div id="providerList" class="provider-list"></div>
-      <div class="managed-provider-panel">
+      <div class="managed-provider-panel" id="profiles">
         <div class="section-head">
           <h2>Provider profiles</h2>
           <span>Profiles are stored in SkillSwitch SQLite; API keys stay in the daemon’s secure vault.</span>
@@ -145,7 +152,36 @@
             </div>
             <p class="store-note">Local skills and the built-in local model still run first. The selected provider is preferred after those tiers; paid providers still obey their budget checks.</p>
           </section>
-          <section class="usage-panel" aria-labelledby="providerUsageHeading">
+          <section class="routing-panel" aria-labelledby="routingHeading">
+            <div class="section-head">
+              <h2 id="routingHeading">Connection mode</h2>
+              <span id="routingModeStatus" role="status">Routing mode</span>
+            </div>
+            <div id="connectionModeTools" class="connection-mode-tools">
+              <div class="connection-mode-tabs" role="tablist" aria-label="Provider connection mode">
+                <button type="button" data-connection-mode="direct" role="tab">Direct</button>
+                <button type="button" data-connection-mode="routing" role="tab">Routing</button>
+                <button type="button" data-connection-mode="aggregation" role="tab">Aggregation</button>
+              </div>
+              <div class="gateway-connection">
+                <label>Local gateway URL<input id="gatewayUrl" readonly value="http://127.0.0.1:8768/v1" /></label>
+                <label>Gateway access key<input id="gatewayToken" type="password" readonly autocomplete="off" /></label>
+                <button id="copyGatewayConfig" type="button" class="ghost">Copy gateway settings</button>
+                <span>Use this URL with an OpenAI-compatible or Claude Code client. Provider API keys stay in DearSoft’s vault.</span>
+              </div>
+              <p id="connectionModeDescription" class="store-note"></p>
+              <section id="routingQueuePanel" class="mode-subpanel">
+                <div class="section-head"><h3>Failover queue · by priority</h3><span>First available provider is tried first.</span></div>
+                <div id="routingQueue" class="routing-queue"></div>
+              </section>
+              <section id="aggregationRosterPanel" class="mode-subpanel" hidden>
+                <div class="section-head"><h3>Model aggregation</h3><span>Choose provider profiles whose models belong in the shared roster.</span></div>
+                <div id="aggregationRoster" class="aggregation-roster"></div>
+                <p class="store-note">The DearSoft router accepts model IDs as <code>dearsoft/&lt;provider-id&gt;/&lt;model-id&gt;</code>. It does not rewrite third-party AI app settings.</p>
+              </section>
+            </div>
+          </section>
+          <section class="usage-panel" id="usage" aria-labelledby="providerUsageHeading">
             <div class="section-head">
               <h2 id="providerUsageHeading">Usage &amp; provider activity</h2>
               <button id="usageRefresh" class="ghost small">Refresh</button>
