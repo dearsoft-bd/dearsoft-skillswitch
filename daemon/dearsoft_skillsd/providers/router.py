@@ -13,7 +13,7 @@ The router never calls a paid tier unless tiers 0-3 fail AND budgets allow.
 
 from __future__ import annotations
 
-import time
+from urllib.parse import quote
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -39,10 +39,27 @@ class RouteResult:
         }
 
 
-def _spend_today(store: Store) -> float:
-    # providers store caps; actual spend tracking is a Phase 3+ concern.
-    # Here we conservatively treat any configured daily cap as the ceiling.
-    return 0.0
+def budget_allows(provider: Dict[str, Any]) -> bool:
+    """Return whether a paid provider is eligible under its configured caps.
+
+    Cost telemetry is not implemented yet, so a configured cap fails closed
+    instead of pretending spend is zero.
+    """
+    try:
+        daily = float(provider.get("daily_budget_usd") or 0)
+        monthly = float(provider.get("monthly_budget_usd") or 0)
+    except (TypeError, ValueError):
+        return False
+
+    if daily < 0 or monthly < 0:
+        return False
+
+    # No spending caps configured.
+    if daily == 0 and monthly == 0:
+        return True
+
+    # Fail closed until real cost tracking is implemented.
+    return False
 
 
 class FallbackRouter:
@@ -53,7 +70,7 @@ class FallbackRouter:
         self.vault = vault
         self.local_llm_url = local_llm_url
 
-    def route(self, task: str) -> RouteResult:
+    def route(self, task: str, model: Optional[str] = None) -> RouteResult:
         # Tier 0 — local skills
         decision = self.index.resolve_task(task)
         if decision.get("mode") == "local_skill":
@@ -71,25 +88,43 @@ class FallbackRouter:
                 self.store.record_metric("provider_call", task=task, provider_id="local-llm")
                 return RouteResult(2, "local-llm", "local synthesis", output=out)
 
-        # Tier 3 — free providers
-        for prov in self._ordered():
-            if prov["tier"] != "free" or not prov["enabled"]:
-                continue
-            out = self._chat(prov["base_url"], task, prov)
-            if out is not None:
-                self.store.record_metric("provider_call", task=task, provider_id=prov["id"])
-                return RouteResult(3, prov["id"], "free tier", output=out)
+        config = self.store.routing_config()
+        mode = config.get("mode", "routing")
+        active = self.store.active_provider()
+        active_id = active["id"] if active else None
+        providers = {p["id"]: p for p in self.store.list_providers() if p["enabled"]}
 
-        # Tier 4 — paid with budget caps
-        for prov in self._ordered():
-            if prov["tier"] not in ("paid-fallback", "paid") or not prov["enabled"]:
-                continue
-            if not self._budget_ok(prov):
+        if mode == "direct":
+            candidates = [providers[active_id]] if active_id in providers else []
+        elif mode == "aggregation":
+            # Aggregated model IDs use the explicit dearsoft/<provider>/<model> form.
+            selected_id = None
+            selected_model = None
+            if isinstance(model, str) and model.startswith("dearsoft/"):
+                _, selected_id, selected_model = (model.split("/", 2) + [None])[:3]
+            roster = config.get("aggregation", [])
+            if selected_id in roster and selected_id in providers:
+                candidates = [providers[selected_id]]
+            elif active_id in roster and active_id in providers:
+                candidates = [providers[active_id]]
+            else:
+                candidates = [providers[pid] for pid in roster if pid in providers][:1]
+            if selected_model and candidates:
+                candidates[0] = {**candidates[0], "default_model": selected_model}
+        else:
+            ordered_ids = config.get("queue") or [p["id"] for p in self._ordered()]
+            candidates = [providers[pid] for pid in ordered_ids if pid in providers]
+
+        # Direct and Aggregation deliberately make one selected attempt; Routing
+        # follows the user's priority queue and falls over on provider errors.
+        for prov in candidates:
+            if prov["tier"] in ("paid-fallback", "paid") and not self._budget_ok(prov):
                 continue
             out = self._chat(prov["base_url"], task, prov)
             if out is not None:
                 self.store.record_metric("provider_call", task=task, provider_id=prov["id"])
-                return RouteResult(4, prov["id"], "paid fallback", output=out)
+                tier = 3 if prov["tier"] == "free" else 4
+                return RouteResult(tier, prov["id"], f"{mode} mode", output=out)
 
         # Tier 5 — safe error
         return RouteResult(5, "error", "provider_unavailable")
@@ -99,10 +134,7 @@ class FallbackRouter:
         return sorted(self.store.list_providers(), key=lambda p: p.get("priority", 100))
 
     def _budget_ok(self, prov: Dict[str, Any]) -> bool:
-        daily = prov.get("daily_budget_usd", 0) or 0
-        monthly = prov.get("monthly_budget_usd", 0) or 0
-        # conservative: allow when no cap set; block when spend exceeds cap
-        return _spend_today(self.store) <= daily and daily >= 0 and monthly >= 0
+        return budget_allows(prov)
 
     def _probe(self, url: str) -> bool:
         try:
@@ -115,20 +147,43 @@ class FallbackRouter:
     def _chat(self, base_url: str, task: str, prov: Optional[Dict[str, Any]] = None) -> Optional[str]:
         import json
 
-        url = base_url.rstrip("/") + "/chat/completions"
-        model = (prov or {}).get("default_model") or "local"
-        payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
-        req = urllib.request.Request(
-            url, data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
-        )
+        provider = prov or {}
+        model = provider.get("default_model") or "local"
+        protocol = provider.get("protocol", "openai-compatible")
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if protocol == "anthropic-compatible":
+            if not provider.get("default_model"):
+                return None
+            url = base_url.rstrip("/") + "/messages"
+            payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
+        elif protocol == "gemini":
+            if not provider.get("default_model"):
+                return None
+            model_id = model.removeprefix("models/")
+            url = base_url.rstrip("/") + f"/models/{quote(model_id, safe='-._')}:generateContent"
+            payload = {"contents": [{"role": "user", "parts": [{"text": task}]}], "generationConfig": {"maxOutputTokens": 512}}
+        else:
+            url = base_url.rstrip("/") + "/chat/completions"
+            payload = {"model": model, "messages": [{"role": "user", "content": task}], "max_tokens": 512}
         if prov and prov.get("api_key_keyring_ref"):
             key = self.vault.get_secret(prov["api_key_keyring_ref"])
             if key:
-                req.add_header("Authorization", f"Bearer {key}")
+                if protocol == "anthropic-compatible":
+                    headers["x-api-key"] = key
+                    headers["anthropic-version"] = "2023-06-01"
+                elif protocol == "gemini":
+                    headers["x-goog-api-key"] = key
+                else:
+                    headers["Authorization"] = f"Bearer {key}"
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=(prov or {}).get("timeout_seconds", 60)) as resp:
                 data = json.loads(resp.read())
+            if protocol == "anthropic-compatible":
+                return "".join(part.get("text", "") for part in data.get("content", []) if part.get("type") == "text") or None
+            if protocol == "gemini":
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                return "".join(part.get("text", "") for part in parts if isinstance(part, dict)) or None
             return data["choices"][0]["message"]["content"]
         except Exception:
             return None

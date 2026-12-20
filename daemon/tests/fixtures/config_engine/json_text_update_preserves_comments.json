@@ -1,0 +1,10 @@
+{
+  "name": "json_text_update_preserves_comments",
+  "format": "json_text",
+  "before": "{\n  // keep this comment\n  \"theme\": \"dark\",\n  \"env\": {\n    \"A\": \"1\",\n    \"B\": \"2\"\n  },\n  \"untouched\": [1, 2, 3],\n}\n",
+  "steps": [
+    {"op": "set", "path": ["theme"], "value": "light"},
+    {"op": "set", "path": ["env", "B"], "value": "3"}
+  ],
+  "after": "{\n  // keep this comment\n  \"theme\": \"light\",\n  \"env\": {\n    \"A\": \"1\",\n    \"B\": \"3\"\n  },\n  \"untouched\": [1, 2, 3],\n}\n"
+}

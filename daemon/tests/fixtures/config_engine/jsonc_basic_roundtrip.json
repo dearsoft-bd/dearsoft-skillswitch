@@ -1,0 +1,10 @@
+{
+  "name": "jsonc_basic_roundtrip",
+  "format": "jsonc",
+  "before": "{\n  \"a\": 1,\n  \"b\": {\n    \"c\": 2\n  }\n}\n",
+  "steps": [
+    {"op": "set", "path": "a", "value": 3},
+    {"op": "delete", "path": "b"}
+  ],
+  "after": "{\n  \"a\": 3\n}\n"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "json_text_inline_delete",
+  "format": "json_text",
+  "before": "{\"a\": 1, \"b\": 2}\n",
+  "steps": [
+    {"op": "delete", "path": ["a"]}
+  ],
+  "after": "{\"b\": 2}\n"
+}

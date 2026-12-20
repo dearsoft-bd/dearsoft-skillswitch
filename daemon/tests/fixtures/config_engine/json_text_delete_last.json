@@ -1,0 +1,9 @@
+{
+  "name": "json_text_delete_last",
+  "format": "json_text",
+  "before": "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n",
+  "steps": [
+    {"op": "delete", "path": ["c"]}
+  ],
+  "after": "{\n  \"a\": 1,\n  \"b\": 2\n}\n"
+}

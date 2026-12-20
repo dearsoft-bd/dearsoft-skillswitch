@@ -1,7 +1,7 @@
 {
   "name": "dearsoft-skillswitch",
-  "productName": "DearSoft SkillSwitch",
-  "version": "1.7.10",
+  "productName": "DearSoft Skill Switch",
+  "version": "1.8.2",
   "private": true,
   "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
   "author": "DearSoft <support@dearsoft.com.bd>",
@@ -11,8 +11,10 @@
   "scripts": {
     "start": "env -u ELECTRON_RUN_AS_NODE electron .",
     "icon": "python3 make-icon.py",
+    "icon:win": "python make-icon.py",
     "build:linux": "npm run icon && electron-builder --linux",
-    "build:win": "npm run icon && electron-builder --win",
+    "build:win": "npm run icon:win && electron-builder --win",
+    "build:mac": "npm run icon && electron-builder --mac --universal",
     "build:all": "npm run icon && electron-builder --win --linux",
     "pack": "env -u ELECTRON_RUN_AS_NODE electron . --smoke-test"
   },
@@ -22,7 +24,7 @@
   },
   "build": {
     "appId": "com.dearsoft.skillswitch",
-    "productName": "DearSoft SkillSwitch",
+    "productName": "DearSoft Skill Switch",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -42,7 +44,11 @@
       "category": "Utility",
       "icon": "build/icon.png",
       "synopsis": "Keep DearSoft skills first in every AI tool",
-      "description": "DearSoft SkillSwitch keeps the zero-token skills engine first in VS Code, Claude, Codex, Gemini, Copilot, OpenCode and Hermes, with backups and automatic repair."
+      "description": "DearSoft SkillSwitch keeps the zero-token skills engine first in VS Code, Claude, Codex, Gemini, Copilot, OpenCode and Hermes, with backups and automatic repair.",
+      "mimeTypes": [
+        "x-scheme-handler/ccswitch",
+        "x-scheme-handler/dearsoft-skillswitch"
+      ]
     },
     "deb": {
       "maintainer": "DearSoft <support@dearsoft.com.bd>",
@@ -50,6 +56,7 @@
       "category": "Utility",
       "priority": "optional",
       "depends": [
+        "python3",
         "libgtk-3-0",
         "libnotify4",
         "libnss3",
@@ -68,19 +75,32 @@
         "portable"
       ],
       "icon": "build/icon.ico",
-      "artifactName": "DearSoft-SkillSwitch-Portable-${version}-${arch}.${ext}"
+      "artifactName": "DearSoft-Skill-Switch-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.icns",
+      "artifactName": "DearSoft-Skill-Switch-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "shortcutName": "DearSoft SkillSwitch",
-      "artifactName": "DearSoft-SkillSwitch-Setup-${version}-${arch}.${ext}"
+      "shortcutName": "DearSoft Skill Switch",
+      "artifactName": "DearSoft-Skill-Switch-Setup-${version}-${arch}.${ext}"
     },
     "extraResources": [
       {
         "from": "resources/engine",
         "to": "engine"
+      },
+      {
+        "from": "../daemon/dearsoft_skillsd",
+        "to": "daemon/dearsoft_skillsd"
       }
     ]
   }

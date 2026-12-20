@@ -1,0 +1,9 @@
+{
+  "name": "json_text_insert_inline",
+  "format": "json_text",
+  "before": "{\"a\": 1}\n",
+  "steps": [
+    {"op": "set", "path": ["b"], "value": 2}
+  ],
+  "after": "{\"a\": 1, \"b\": 2}\n"
+}

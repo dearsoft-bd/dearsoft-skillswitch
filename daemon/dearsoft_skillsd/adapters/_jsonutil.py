@@ -61,7 +61,7 @@ def strip_jsonc(text: str) -> str:
 
 
 def read_json(path: Path) -> Dict[str, Any]:
-    raw = path.read_text()
+    raw = path.read_text().lstrip("\ufeff")
     try:
         return json.loads(raw)
     except json.JSONDecodeError:

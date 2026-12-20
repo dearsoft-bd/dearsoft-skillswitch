@@ -117,7 +117,7 @@ cat > /etc/xdg/autostart/dearsoft-skillswitch.desktop <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=DearSoft SkillSwitch
+Name=DearSoft Skill Switch
 Comment=Keep DearSoft zero-token skills active across all AI apps on startup
 Exec="/opt/${sanitizedProductName}/${executable}" --hidden
 Icon=${executable}
@@ -127,5 +127,44 @@ Categories=Utility;
 X-GNOME-Autostart-enabled=true
 EOF
 chmod 0644 /etc/xdg/autostart/dearsoft-skillswitch.desktop 2>/dev/null || true
+
+# M6i: register deep-link URL schemes in the desktop entry + system defaults
+register_deep_link_schemes() {
+  desktop_file=""
+  for candidate in "/usr/share/applications/$executable.desktop" "/usr/share/applications/dearsoft-skillswitch.desktop"; do
+    if [ -f "$candidate" ]; then
+      desktop_file="$candidate"
+      break
+    fi
+  done
+  [ -n "$desktop_file" ] || desktop_file="/usr/share/applications/dearsoft-skillswitch.desktop"
+  if [ -f "$desktop_file" ]; then
+    if grep -q '^MimeType=' "$desktop_file" 2>/dev/null; then
+      for mime in x-scheme-handler/ccswitch x-scheme-handler/dearsoft-skillswitch; do
+        if ! grep -q "$mime" "$desktop_file" 2>/dev/null; then
+          sed -i "s|^MimeType=.*|&;$mime|" "$desktop_file" 2>/dev/null || true
+        fi
+      done
+    else
+      printf 'MimeType=x-scheme-handler/ccswitch;x-scheme-handler/dearsoft-skillswitch;\n' >> "$desktop_file"
+    fi
+    desktop_base="$(basename "$desktop_file")"
+    mkdir -p /etc/xdg 2>/dev/null || true
+    mimeapps="/etc/xdg/mimeapps.list"
+    touch "$mimeapps" 2>/dev/null || true
+    if ! grep -q '^\[Default Applications\]' "$mimeapps" 2>/dev/null; then
+      printf '[Default Applications]\n' >> "$mimeapps"
+    fi
+    for mime in x-scheme-handler/ccswitch x-scheme-handler/dearsoft-skillswitch; do
+      if ! grep -q "^$mime=" "$mimeapps" 2>/dev/null; then
+        printf '%s=%s\n' "$mime" "$desktop_base" >> "$mimeapps"
+      fi
+    done
+  fi
+  if hash update-desktop-database 2>/dev/null; then
+    update-desktop-database /usr/share/applications || true
+  fi
+}
+register_deep_link_schemes
 
 exit 0

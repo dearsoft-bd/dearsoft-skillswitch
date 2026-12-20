@@ -1,0 +1,36 @@
+{
+  "config": {
+    "streams": 100,
+    "bytes_per_stream": 1048576,
+    "rate_bytes_per_s": 1048576.0,
+    "chunk_size": 16384,
+    "timeout_s": 30.0
+  },
+  "streams_completed": 100,
+  "streams_failed": 0,
+  "errors": [],
+  "wall_seconds": 2.1645,
+  "total_bytes_received": 104857600,
+  "aggregate_mbps": 46.201,
+  "target_aggregate_mbps": 100.0,
+  "ttfb_ms": {
+    "avg": 385.1664,
+    "p50": 231.1603,
+    "p95": 1071.7551,
+    "max": 1207.1241
+  },
+  "duration_ms": {
+    "avg": 1533.5357,
+    "p50": 1464.3026,
+    "p95": 1981.6236,
+    "max": 2158.2163
+  },
+  "cpu_seconds": 3.1911,
+  "cpu_utilization_pct": 147.43,
+  "max_rss_mb": 41.52,
+  "platform": {
+    "python": "3.12.3",
+    "system": "Linux",
+    "machine": "x86_64"
+  }
+}

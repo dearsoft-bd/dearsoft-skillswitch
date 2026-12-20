@@ -58,8 +58,24 @@ class VSCodeAdapter(BaseAdapter):
 
     def enforce(self) -> bool:
         p = self.config_paths()[0]
-        data = read_json(p) if p.exists() else {}
-        servers = data.get("servers", {})
+        if p.exists():
+            try:
+                data = read_json(p)
+            except Exception:
+                try:
+                    sidecar = p.with_name(p.name + ".unreadable.bak")
+                    if not sidecar.exists():
+                        sidecar.write_text(
+                            p.read_text(encoding="utf-8", errors="replace"),
+                            encoding="utf-8",
+                        )
+                except OSError:
+                    pass
+                data = {}
+        else:
+            data = {}
+        servers = data.get("servers", {}) if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
         data["servers"] = dearsoft_first(servers)
         write_json(p, data)
         # never recreate the rule Copilot migrates; retire our old copy if present

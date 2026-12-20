@@ -1,0 +1,235 @@
+"use strict";
+
+// Tray-localized strings for the Electron main process (M6g). Keeps tray
+// labels/menu text in the same nine languages as the renderer i18n catalog.
+
+const TRAY_LANGUAGES = ["en", "zh", "ja", "ko", "de", "es", "fr", "ru", "bn"];
+
+const TRAY_MESSAGES = {
+  en: {
+    "tray.open": "Open SkillSwitch",
+    "tray.lightweight": "Lightweight mode",
+    "tray.providers": "Providers",
+    "tray.enforce_all": "Enforce all now",
+    "tray.update_skills": "Update skills from GitHub",
+    "tray.auto_heal": "Auto-heal drift",
+    "tray.auto_run": "Auto-run on boot",
+    "tray.quit": "Quit",
+    "tray.guarded": "Guarded: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} guarded",
+    "tray.connect_hint": "Connect to the local daemon in the app window",
+    "tray.no_data": "No provider data yet{reason}",
+    "tray.official_login": "Official login",
+    "tray.official_short": "Official",
+    "tray.disabled": "(disabled)",
+    "tray.quota_error": "quota error",
+    "tray.quota_invalid": "quota invalid",
+    "tray.left": "{value} left",
+    "tray.used": "{value} used",
+    "tray.total": "{value} total",
+  },
+  zh: {
+    "tray.open": "打开 SkillSwitch",
+    "tray.lightweight": "轻量模式",
+    "tray.providers": "提供商",
+    "tray.enforce_all": "立即全部执行",
+    "tray.update_skills": "从 GitHub 更新技能",
+    "tray.auto_heal": "自动修复漂移",
+    "tray.auto_run": "开机自动运行",
+    "tray.quit": "退出",
+    "tray.guarded": "已保护：{guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - 已保护 {guarded}/{total}",
+    "tray.connect_hint": "请在应用窗口中连接本地守护进程",
+    "tray.no_data": "暂无提供商数据{reason}",
+    "tray.official_login": "官方登录",
+    "tray.official_short": "官方",
+    "tray.disabled": "（已禁用）",
+    "tray.quota_error": "配额错误",
+    "tray.quota_invalid": "配额无效",
+    "tray.left": "剩余 {value}",
+    "tray.used": "已用 {value}",
+    "tray.total": "共 {value}",
+  },
+  ja: {
+    "tray.open": "SkillSwitch を開く",
+    "tray.lightweight": "軽量モード",
+    "tray.providers": "プロバイダー",
+    "tray.enforce_all": "今すぐすべて適用",
+    "tray.update_skills": "GitHub からスキルを更新",
+    "tray.auto_heal": "ドリフトを自動修復",
+    "tray.auto_run": "起動時に自動実行",
+    "tray.quit": "終了",
+    "tray.guarded": "保護済み: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - 保護済み {guarded}/{total}",
+    "tray.connect_hint": "アプリウィンドウでローカルデーモンに接続してください",
+    "tray.no_data": "プロバイダーデータはまだありません{reason}",
+    "tray.official_login": "公式ログイン",
+    "tray.official_short": "公式",
+    "tray.disabled": "（無効）",
+    "tray.quota_error": "クォータエラー",
+    "tray.quota_invalid": "クォータ無効",
+    "tray.left": "残り {value}",
+    "tray.used": "{value} 使用済み",
+    "tray.total": "合計 {value}",
+  },
+  ko: {
+    "tray.open": "SkillSwitch 열기",
+    "tray.lightweight": "경량 모드",
+    "tray.providers": "공급자",
+    "tray.enforce_all": "지금 모두 적용",
+    "tray.update_skills": "GitHub에서 스킬 업데이트",
+    "tray.auto_heal": "드리프트 자동 복구",
+    "tray.auto_run": "부팅 시 자동 실행",
+    "tray.quit": "종료",
+    "tray.guarded": "보호됨: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} 보호됨",
+    "tray.connect_hint": "앱 창에서 로컬 데몬에 연결하세요",
+    "tray.no_data": "아직 공급자 데이터가 없습니다{reason}",
+    "tray.official_login": "공식 로그인",
+    "tray.official_short": "공식",
+    "tray.disabled": "(비활성)",
+    "tray.quota_error": "할당량 오류",
+    "tray.quota_invalid": "할당량 유효하지 않음",
+    "tray.left": "{value} 남음",
+    "tray.used": "{value} 사용",
+    "tray.total": "총 {value}",
+  },
+  de: {
+    "tray.open": "SkillSwitch öffnen",
+    "tray.lightweight": "Leichtmodus",
+    "tray.providers": "Anbieter",
+    "tray.enforce_all": "Alle jetzt erzwingen",
+    "tray.update_skills": "Skills von GitHub aktualisieren",
+    "tray.auto_heal": "Drift automatisch reparieren",
+    "tray.auto_run": "Autostart beim Booten",
+    "tray.quit": "Beenden",
+    "tray.guarded": "Geschützt: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} geschützt",
+    "tray.connect_hint": "Verbinde dich im App-Fenster mit dem lokalen Daemon",
+    "tray.no_data": "Noch keine Anbieterdaten{reason}",
+    "tray.official_login": "Offizieller Login",
+    "tray.official_short": "Offiziell",
+    "tray.disabled": "(deaktiviert)",
+    "tray.quota_error": "Kontingentfehler",
+    "tray.quota_invalid": "Kontingent ungültig",
+    "tray.left": "{value} übrig",
+    "tray.used": "{value} verwendet",
+    "tray.total": "{value} gesamt",
+  },
+  es: {
+    "tray.open": "Abrir SkillSwitch",
+    "tray.lightweight": "Modo ligero",
+    "tray.providers": "Proveedores",
+    "tray.enforce_all": "Aplicar todo ahora",
+    "tray.update_skills": "Actualizar habilidades desde GitHub",
+    "tray.auto_heal": "Reparar desvíos automáticamente",
+    "tray.auto_run": "Ejecutar al iniciar",
+    "tray.quit": "Salir",
+    "tray.guarded": "Protegidos: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} protegidos",
+    "tray.connect_hint": "Conecta el daemon local en la ventana de la app",
+    "tray.no_data": "Aún no hay datos de proveedores{reason}",
+    "tray.official_login": "Inicio de sesión oficial",
+    "tray.official_short": "Oficial",
+    "tray.disabled": "(desactivado)",
+    "tray.quota_error": "Error de cuota",
+    "tray.quota_invalid": "Cuota no válida",
+    "tray.left": "{value} restante",
+    "tray.used": "{value} usado",
+    "tray.total": "{value} total",
+  },
+  fr: {
+    "tray.open": "Ouvrir SkillSwitch",
+    "tray.lightweight": "Mode léger",
+    "tray.providers": "Fournisseurs",
+    "tray.enforce_all": "Tout appliquer maintenant",
+    "tray.update_skills": "Mettre à jour les compétences depuis GitHub",
+    "tray.auto_heal": "Réparer automatiquement les dérives",
+    "tray.auto_run": "Exécution automatique au démarrage",
+    "tray.quit": "Quitter",
+    "tray.guarded": "Protégés : {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} protégés",
+    "tray.connect_hint": "Connectez le démon local dans la fenêtre de l'application",
+    "tray.no_data": "Pas encore de données de fournisseurs{reason}",
+    "tray.official_login": "Connexion officielle",
+    "tray.official_short": "Officiel",
+    "tray.disabled": "(désactivé)",
+    "tray.quota_error": "Erreur de quota",
+    "tray.quota_invalid": "Quota non valide",
+    "tray.left": "{value} restant",
+    "tray.used": "{value} utilisé",
+    "tray.total": "{value} au total",
+  },
+  ru: {
+    "tray.open": "Открыть SkillSwitch",
+    "tray.lightweight": "Лёгкий режим",
+    "tray.providers": "Провайдеры",
+    "tray.enforce_all": "Применить все сейчас",
+    "tray.update_skills": "Обновить навыки с GitHub",
+    "tray.auto_heal": "Автоисправление дрейфа",
+    "tray.auto_run": "Автозапуск при загрузке",
+    "tray.quit": "Выход",
+    "tray.guarded": "Защищено: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - защищено {guarded}/{total}",
+    "tray.connect_hint": "Подключитесь к локальному демону в окне приложения",
+    "tray.no_data": "Данных о провайдерах пока нет{reason}",
+    "tray.official_login": "Официальный вход",
+    "tray.official_short": "Официально",
+    "tray.disabled": "(отключено)",
+    "tray.quota_error": "Ошибка квоты",
+    "tray.quota_invalid": "Квота недействительна",
+    "tray.left": "осталось {value}",
+    "tray.used": "использовано {value}",
+    "tray.total": "всего {value}",
+  },
+  bn: {
+    "tray.open": "SkillSwitch খুলুন",
+    "tray.lightweight": "লাইটওয়েট মোড",
+    "tray.providers": "প্রোভাইডার",
+    "tray.enforce_all": "এখনই সব প্রয়োগ করুন",
+    "tray.update_skills": "GitHub থেকে স্কিল আপডেট করুন",
+    "tray.auto_heal": "ড্রিফট অটো-হিল",
+    "tray.auto_run": "বুটে অটো-রান",
+    "tray.quit": "প্রস্থান",
+    "tray.guarded": "সুরক্ষিত: {guarded}/{total}",
+    "tray.tooltip": "DearSoft Skill Switch - {guarded}/{total} সুরক্ষিত",
+    "tray.connect_hint": "অ্যাপ উইন্ডোতে লোকাল ডেমন কানেক্ট করুন",
+    "tray.no_data": "এখনো কোনো প্রোভাইডার ডেটা নেই{reason}",
+    "tray.official_login": "অফিসিয়াল লগইন",
+    "tray.official_short": "অফিসিয়াল",
+    "tray.disabled": "(নিষ্ক্রিয়)",
+    "tray.quota_error": "কোটা ত্রুটি",
+    "tray.quota_invalid": "কোটা অবৈধ",
+    "tray.left": "{value} বাকি",
+    "tray.used": "{value} ব্যবহৃত",
+    "tray.total": "মোট {value}",
+  },
+};
+
+function normalizeLanguage(value) {
+  const raw = String(value == null ? "" : value).trim().replace(/_/g, "-").toLowerCase();
+  if (!raw) return "en";
+  if (Object.prototype.hasOwnProperty.call(TRAY_MESSAGES, raw)) return raw;
+  const base = raw.split("-")[0];
+  if (Object.prototype.hasOwnProperty.call(TRAY_MESSAGES, base)) return base;
+  if (raw === "zh-tw" || raw === "zh-hk") return "zh";
+  return "en";
+}
+
+function trayT(lang, key, vars) {
+  const language = normalizeLanguage(lang);
+  const table = TRAY_MESSAGES[language] || {};
+  let text = Object.prototype.hasOwnProperty.call(table, key)
+    ? table[key]
+    : TRAY_MESSAGES.en[key] != null
+      ? TRAY_MESSAGES.en[key]
+      : key;
+  if (vars && typeof vars === "object") {
+    text = String(text).replace(/\{(\w+)\}/g, (match, name) =>
+      vars[name] != null ? String(vars[name]) : match
+    );
+  }
+  return text;
+}
+
+module.exports = { TRAY_LANGUAGES, TRAY_MESSAGES, normalizeLanguage, trayT };

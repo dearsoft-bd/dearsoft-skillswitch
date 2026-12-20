@@ -1,0 +1,10 @@
+{
+  "name": "yaml_quote_special_scalars",
+  "format": "yaml",
+  "before": "model: old\n",
+  "steps": [
+    {"op": "set", "path": ["model"], "value": "123"},
+    {"op": "set", "path": ["enabled"], "value": true}
+  ],
+  "after": "model: \"123\"\nenabled: true\n"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "yaml_tab_indent_rejected",
+  "format": "yaml",
+  "before": "model: m\n\tbad: 1\n",
+  "steps": [
+    {"op": "set", "path": ["model"], "value": "x"}
+  ],
+  "expect_error": true,
+  "error_contains": "tab_indentation_unsupported"
+}

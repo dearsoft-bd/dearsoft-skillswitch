@@ -1,0 +1,11 @@
+{
+  "name": "dotenv_update_and_append",
+  "format": "dotenv",
+  "before": "# Gemini env\nGEMINI_API_KEY=old-key\nexport GOOGLE_GEMINI_BASE_URL=https://old.example\n",
+  "steps": [
+    {"op": "set", "key": "GEMINI_API_KEY", "value": "new-key"},
+    {"op": "set", "key": "GOOGLE_GEMINI_BASE_URL", "value": "https://new.example/v1"},
+    {"op": "set", "key": "EXTRA_NOTE", "value": "hello world"}
+  ],
+  "after": "# Gemini env\nGEMINI_API_KEY=new-key\nexport GOOGLE_GEMINI_BASE_URL=https://new.example/v1\nEXTRA_NOTE=\"hello world\"\n"
+}

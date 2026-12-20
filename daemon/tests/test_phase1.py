@@ -117,6 +117,135 @@ def test_daemon_rest_api(tmp_path, monkeypatch):
     )
     tok = json.loads(urllib.request.urlopen(req).read())["token"]
 
+    headers = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+    profile = {
+        "id": "test-provider", "display_name": "Test provider",
+        "protocol": "openai-compatible", "tier": "custom",
+        "base_url": "https://api.example.test/v1", "default_model": "test-model",
+        "api_key": "sk-do-not-export",
+    }
+    req = urllib.request.Request(base + "/api/providers", data=json.dumps(profile).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
+    d._providers.test = lambda provider_id: {
+        "id": provider_id, "status": "ready", "models": ["discovered-model"],
+    }
+    req = urllib.request.Request(
+        base + "/api/providers/test-provider/test",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    discovery = json.loads(urllib.request.urlopen(req).read())
+    assert discovery["models_saved"] >= 1
+    assert "discovered-model" in d.store.list_providers()[0]["models"]
+
+    req = urllib.request.Request(
+        base + "/api/providers/active",
+        data=json.dumps({"id": "test-provider", "model": "discovered-model"}).encode(),
+        headers=headers,
+        method="PUT",
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["id"] == "test-provider"
+    req = urllib.request.Request(
+        base + "/api/providers/active", headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["default_model"] == "discovered-model"
+    req = urllib.request.Request(
+        base + "/api/providers/active", data=b"{}", headers=headers, method="PUT",
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["id"] is None
+
+    req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
+    listed = json.loads(urllib.request.urlopen(req).read())
+    assert listed[0]["has_api_key"] is True
+    assert listed[0]["api_key_keyring_ref"] == "provider/test-provider"
+    assert "sk-do-not-export" not in json.dumps(listed)
+
+    req = urllib.request.Request(base + "/api/providers/export", headers={"Authorization": f"Bearer {tok}"})
+    exported = json.loads(urllib.request.urlopen(req).read())
+    assert exported["secrets_included"] is False
+    assert "api_key_keyring_ref" not in exported["providers"][0]
+    assert "sk-do-not-export" not in json.dumps(exported)
+
+    imported = {"schema_version": 1, "secrets_included": False, "providers": [{
+        **{key: value for key, value in profile.items() if key != "api_key"},
+        "id": "imported-provider",
+    }]}
+    req = urllib.request.Request(base + "/api/providers/import", data=json.dumps(imported).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["imported"] == 1
+
+    routing = {
+        "mode": "routing",
+        "queue": ["imported-provider", "test-provider"],
+        "aggregation": ["test-provider"],
+    }
+    req = urllib.request.Request(
+        base + "/api/routing/config", data=json.dumps(routing).encode(), headers=headers, method="PUT",
+    )
+    routing_saved = json.loads(urllib.request.urlopen(req).read())
+    assert routing_saved["mode"] == "routing"
+    assert routing_saved["queue"] == ["imported-provider", "test-provider"]
+    assert routing_saved["aggregation"] == ["test-provider"]
+
+    credential_import = {"schema_version": 1, "secrets_included": False, "providers": [{
+        **{key: value for key, value in profile.items() if key != "api_key"},
+        "api_key": "sk-import-must-not-overwrite",
+    }]}
+    req = urllib.request.Request(base + "/api/providers/import", data=json.dumps(credential_import).encode(), headers=headers)
+    with pytest.raises(urllib.error.HTTPError) as import_error:
+        urllib.request.urlopen(req)
+    assert import_error.value.code == 400
+    assert d.vault.get_secret("provider/test-provider") == "sk-do-not-export"
+
+    req = urllib.request.Request(
+        base + "/api/config/profiles",
+        data=json.dumps({"display_name": "Before edit"}).encode(), headers=headers,
+    )
+    config_profile = json.loads(urllib.request.urlopen(req).read())["profile"]
+    edited = {**profile, "default_model": "changed-model", "api_key": "sk-do-not-export"}
+    req = urllib.request.Request(base + "/api/providers", data=json.dumps(edited).encode(), headers=headers)
+    urllib.request.urlopen(req).read()
+    req = urllib.request.Request(
+        base + "/api/routing/config",
+        data=json.dumps({"mode": "direct", "queue": ["test-provider", "imported-provider"], "aggregation": ["imported-provider"]}).encode(),
+        headers=headers,
+        method="PUT",
+    )
+    urllib.request.urlopen(req).read()
+    req = urllib.request.Request(
+        base + f"/api/config/profiles/{config_profile['id']}/activate", method="PUT",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+    req = urllib.request.Request(base + "/api/providers", headers={"Authorization": f"Bearer {tok}"})
+    restored = json.loads(urllib.request.urlopen(req).read())
+    assert next(p for p in restored if p["id"] == "test-provider")["default_model"] == "discovered-model"
+    req = urllib.request.Request(base + "/api/routing/config", headers={"Authorization": f"Bearer {tok}"})
+    routing_restored = json.loads(urllib.request.urlopen(req).read())
+    assert routing_restored["mode"] == "routing"
+    assert routing_restored["queue"] == ["imported-provider", "test-provider"]
+    assert routing_restored["aggregation"] == ["test-provider"]
+
+    req = urllib.request.Request(base + "/api/config/profiles/export", headers={"Authorization": f"Bearer {tok}"})
+    config_export = json.loads(urllib.request.urlopen(req).read())
+    assert config_export["secrets_included"] is False
+    assert "sk-do-not-export" not in json.dumps(config_export)
+    assert "api_key_keyring_ref" not in json.dumps(config_export)
+    assert config_export["profiles"][0]["routing"]["mode"] == "routing"
+    req = urllib.request.Request(base + "/api/config/profiles/import", data=json.dumps(config_export).encode(), headers=headers)
+    assert json.loads(urllib.request.urlopen(req).read())["imported"] == 1
+    req = urllib.request.Request(base + "/api/config/profiles", headers={"Authorization": f"Bearer {tok}"})
+    profiles_after_import = json.loads(urllib.request.urlopen(req).read())
+    assert any(item["connection_mode"] == "routing" for item in profiles_after_import)
+
+    req = urllib.request.Request(
+        base + f"/api/config/profiles/{config_profile['id']}",
+        method="DELETE", headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
+    req = urllib.request.Request(base + "/api/providers/test-provider", method="DELETE", headers={"Authorization": f"Bearer {tok}"})
+    assert json.loads(urllib.request.urlopen(req).read())["ok"] is True
+
     # guarded write requires bearer
     req = urllib.request.Request(base + "/api/providers", data=b"{}", method="POST")
     with pytest.raises(urllib.error.HTTPError) as ei:

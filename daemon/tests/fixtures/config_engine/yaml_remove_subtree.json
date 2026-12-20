@@ -1,0 +1,9 @@
+{
+  "name": "yaml_remove_subtree",
+  "format": "yaml",
+  "before": "model: m\ncustom_providers:\n  acme:\n    base_url: https://old\n  beta:\n    base_url: https://beta\nother: 1\n",
+  "steps": [
+    {"op": "remove", "path": ["custom_providers", "acme"]}
+  ],
+  "after": "model: m\ncustom_providers:\n  beta:\n    base_url: https://beta\nother: 1\n"
+}

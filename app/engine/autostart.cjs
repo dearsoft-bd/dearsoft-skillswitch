@@ -14,7 +14,7 @@ const path = require("node:path");
 
 const DESKTOP_ID = "dearsoft-skillswitch.desktop";
 const SYSTEM_AUTOSTART = path.join("/etc/xdg/autostart", DESKTOP_ID);
-const DEFAULT_LINUX_EXEC = "/opt/DearSoft SkillSwitch/dearsoft-skillswitch";
+const DEFAULT_LINUX_EXEC = "/opt/DearSoft Skill Switch/dearsoft-skillswitch";
 
 function userAutostartDir(homeDir) {
   const home = homeDir || os.homedir();
@@ -33,7 +33,7 @@ function desktopEntryContent({ execPath, hidden = false } = {}) {
     "[Desktop Entry]",
     "Type=Application",
     "Version=1.0",
-    "Name=DearSoft SkillSwitch",
+    "Name=DearSoft Skill Switch",
     "Comment=Keep DearSoft zero-token skills active across all AI apps on startup",
     `Exec=${quoted} --hidden`,
     "Icon=dearsoft-skillswitch",

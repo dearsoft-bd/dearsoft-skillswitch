@@ -7,6 +7,17 @@ VS Code and every AI interface so the Skills Engine always executes **first**.
 
 See [work.md](./work.md) for the full master blueprint.
 
+## v1.8.2
+
+The Electron app now includes a local provider gateway with Direct, Routing and
+Aggregation modes, a reorderable failover queue, and provider profiles backed by
+the authenticated daemon and secure key vault. Version 1.8.2 completes the
+provider-store navigation and makes configuration profiles restore the routing
+state alongside the provider/model set. Supported clients need the local gateway
+URL configured manually. See [the release notes](./CHANGELOG.md) and
+[v1.8.1 baseline coverage](./docs/v1.8.1-feature-parity.md).
+See [platform support and release workflow](./docs/platform-support.md) for Windows, macOS, Linux, iPhone, and Android details.
+
 ## Status
 
 | Phase | Scope | State |
@@ -23,7 +34,7 @@ See [work.md](./work.md) for the full master blueprint.
 ```
 daemon/                 # Python background service (extends dearsoft-skills-engine)
   dearsoft_skillsd/
-    app.py              # REST + SSE control API (127.0.0.1:8765)
+    app.py              # REST + SSE + provider gateway (127.0.0.1:8765 by default)
     auth_vault.py       # login sessions + OS Keyring + AES-256-GCM headless fallback
     index_cache.py      # warm in-memory index + Unix-socket RPC (<10ms resolve_task)
     mcp_shim.py         # stdio shim: warm socket first, cold-load fallback
@@ -57,7 +68,7 @@ cd daemon
 python3 -m pytest tests/ -q
 ```
 
-## API (127.0.0.1:8765)
+## API (127.0.0.1:8765 by default; packaged desktop uses 8768)
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
@@ -66,14 +77,22 @@ python3 -m pytest tests/ -q
 | POST | `/api/guard/enforce` | Bearer | enforce dearsoft-skills-first |
 | POST | `/api/guard/rollback` | Bearer | restore last backup |
 | GET | `/api/metrics/savings` | — | 0-token savings summary |
-| GET/POST | `/api/providers` | Bearer (POST) | list / upsert provider |
-| POST | `/api/providers/{id}/test` | Bearer | live latency/auth probe |
+| GET/POST | `/api/providers` | Bearer | list / upsert provider |
+| DELETE | `/api/providers/{id}` | Bearer | delete profile and its key |
+| GET/POST | `/api/providers/{id}/test` | Bearer | live latency/auth probe |
+| GET | `/api/providers/export` | Bearer | export profiles without credentials |
+| POST | `/api/providers/import` | Bearer | validate and import profiles |
+| GET/POST | `/api/config/profiles` | Bearer | list / save current provider set as a snapshot |
+| PUT | `/api/config/profiles/{id}/activate` | Bearer | restore a provider/model set |
+| DELETE | `/api/config/profiles/{id}` | Bearer | delete a snapshot |
+| GET | `/api/config/profiles/export` | Bearer | export snapshots without secrets |
+| POST | `/api/config/profiles/import` | Bearer | validate and import snapshots |
 | GET | `/api/events/stream` | — | SSE guard-event stream |
 
 ## Design invariants
 
 - **Zero-token first**: `resolve_task` runs before any paid provider.
-- **Secrets never in git/SQLite**: provider keys live only in the OS Keyring.
+- **Secrets never in git/SQLite**: provider keys live in the OS Keyring or the encrypted fallback vault; configuration snapshots omit both keys and key references.
 - **Self-healing**: config wipe auto-repairs within ~3s; verify failure → auto-rollback.
 - **Zero mandatory deps**: keyring / cryptography / watchdog are optional.
 
@@ -91,6 +110,11 @@ own app id `com.dearsoft.skillswitch`, own install path and installer.
   requests appear as notifications and require an explicit approve/deny.
 - Provider checks (NVIDIA NIM, OpenRouter, Antigravity CLI) and an uninstall
   path that restores every config from backup.
+- Provider profile create/edit/test/delete and secret-free import/export through
+  the existing local daemon. Connect with the daemon's local profile passphrase.
+- Save, export, import, and restore configuration profiles containing the
+  provider/model set, connection mode, failover queue, aggregation roster, and
+  selected provider. Credentials stay in the vault.
 
 Build:
 

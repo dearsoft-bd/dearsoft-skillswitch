@@ -1,0 +1,10 @@
+{
+  "name": "toml_update_preserves_untouched_lines",
+  "format": "toml",
+  "before": "# Codex config\nmodel_provider = \"openai\"  # default\nmodel = \"gpt-5\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"https://old.example/v1\"\n# keep me\n",
+  "steps": [
+    {"op": "set", "section": null, "key": "model", "value": "gpt-5.6"},
+    {"op": "set", "section": "model_providers.custom", "key": "base_url", "value": "https://new.example/v1"}
+  ],
+  "after": "# Codex config\nmodel_provider = \"openai\"  # default\nmodel = \"gpt-5.6\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"https://new.example/v1\"\n# keep me\n"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "yaml_update_nested_preserves_comments",
+  "format": "yaml",
+  "before": "# Hermes config\nmodel: old-model  # inline note\ncustom_providers:\n  acme:\n    base_url: https://old.example\n    api_key: secret\nuntouched: true\n",
+  "steps": [
+    {"op": "set", "path": "model", "value": "new-model"},
+    {"op": "set", "path": ["custom_providers", "acme", "base_url"], "value": "https://new.example"}
+  ],
+  "after": "# Hermes config\nmodel: new-model # inline note\ncustom_providers:\n  acme:\n    base_url: https://new.example\n    api_key: secret\nuntouched: true\n"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "toml_create_section",
+  "format": "toml",
+  "before": "model = \"m1\"\n",
+  "steps": [
+    {"op": "set", "section": "mcp_servers.dearsoft.env", "key": "DEARSOFT_HOME", "value": "/tmp/x"}
+  ],
+  "after": "model = \"m1\"\n\n[mcp_servers.dearsoft.env]\nDEARSOFT_HOME = \"/tmp/x\"\n"
+}

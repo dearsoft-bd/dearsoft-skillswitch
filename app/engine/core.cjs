@@ -139,7 +139,8 @@ function stripJsonc(text) {
 }
 
 function readJsonLoose(file) {
-  const raw = fs.readFileSync(file, "utf8");
+  let raw = fs.readFileSync(file, "utf8");
+  if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
   try {
     return JSON.parse(raw);
   } catch {
@@ -223,6 +224,19 @@ function findOnPath(name) {
 }
 
 function resolveGhCommand() {
+  const extensions = IS_WIN ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const ext of extensions) {
+    const userLocal = join(HOME, ".local", "bin", `gh${ext}`);
+    try {
+      if (fs.statSync(userLocal).isFile()) {
+        if (IS_WIN) return userLocal;
+        fs.accessSync(userLocal, fs.constants.X_OK);
+        return userLocal;
+      }
+    } catch {
+      /* prefer the user's local CLI when present; otherwise use PATH */
+    }
+  }
   return resolveCommand("gh");
 }
 
@@ -928,7 +942,21 @@ function enforceApp(app, opts) {
       }
     } else {
       for (const file of files) {
-        const data = fs.existsSync(file) ? readJsonLoose(file) : {};
+        let data = {};
+        if (fs.existsSync(file)) {
+          try {
+            data = readJsonLoose(file);
+          } catch {
+            try {
+              const rawBroken = fs.readFileSync(file, "utf8");
+              const sidecar = `${file}.unreadable.bak`;
+              if (!fs.existsSync(sidecar)) fs.writeFileSync(sidecar, rawBroken, "utf8");
+            } catch {
+              /* timestamped backup already captured the original */
+            }
+            data = {};
+          }
+        }
         const next = jsonWithDearsoftFirst(app, data, opts);
         writeFileAtomic(file, JSON.stringify(next, null, 2) + "\n");
       }
@@ -1222,7 +1250,8 @@ function createEngine({ backupRoot, autoHeal = false, autoUpdate = false, engine
       const healed = [];
       if (opts.autoHeal) {
         for (const app of APPS) {
-          if (statusFor(app, opts).state !== "drift") continue;
+          const state = statusFor(app, opts).state;
+          if (state !== "drift" && state !== "unreadable") continue;
           const res = enforceApp(app, opts);
           emit({ type: "auto_heal", app: app.id, ok: res.ok, detail: res.detail, at: new Date().toISOString() });
           healed.push(res);
