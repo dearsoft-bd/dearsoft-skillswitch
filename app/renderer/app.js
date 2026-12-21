@@ -40,6 +40,33 @@ const els = {
   openSkills: document.getElementById("openSkills"),
   platform: document.getElementById("platform"),
   version: document.getElementById("version"),
+  gateMeta: document.getElementById("gateMeta"),
+  gateDot: document.getElementById("gateDot"),
+  gateStatusText: document.getElementById("gateStatusText"),
+  gateSaveFix: document.getElementById("gateSaveFix"),
+  gateTestAll: document.getElementById("gateTestAll"),
+  gatePresetApi: document.getElementById("gatePresetApi"),
+  gatePresetLocal: document.getElementById("gatePresetLocal"),
+  gateToggleEdit: document.getElementById("gateToggleEdit"),
+  gateOpenUi: document.getElementById("gateOpenUi"),
+  gateConfigPanel: document.getElementById("gateConfigPanel"),
+  gatePrimUrl: document.getElementById("gatePrimUrl"),
+  gatePrimKey: document.getElementById("gatePrimKey"),
+  gatePrimModel: document.getElementById("gatePrimModel"),
+  gateFbEn: document.getElementById("gateFbEn"),
+  gateFbUrl: document.getElementById("gateFbUrl"),
+  gateFbKey: document.getElementById("gateFbKey"),
+  gateFbModel: document.getElementById("gateFbModel"),
+  pgEn: document.getElementById("pgEn"),
+  pgName: document.getElementById("pgName"),
+  pgMsg: document.getElementById("pgMsg"),
+  pcEn: document.getElementById("pcEn"),
+  pcName: document.getElementById("pcName"),
+  pcMsg: document.getElementById("pcMsg"),
+  paEn: document.getElementById("paEn"),
+  paName: document.getElementById("paName"),
+  paMsg: document.getElementById("paMsg"),
+  gateResult: document.getElementById("gateResult"),
 };
 
 const STATE_LABEL = {
@@ -581,6 +608,101 @@ els.importSkill.addEventListener("click", async () => {
 
 loadProviders().catch(() => {});
 window.skillSwitch.githubState().then(renderGithub).catch(() => {});
+
+let gateLoadedInputs = false;
+function renderGate(st) {
+  if (!st || !els.gateStatusText) return;
+  const c = st.config || {};
+  const h = st.health;
+  if (!gateLoadedInputs) {
+    els.gatePrimUrl.value = c.upstream_base_url || "";
+    els.gatePrimKey.value = c.upstream_api_key || "";
+    els.gatePrimModel.value = c.default_model || "";
+    els.gateFbEn.checked = c.fallback_enabled !== false;
+    els.gateFbUrl.value = c.fallback_base_url || "";
+    els.gateFbKey.value = c.fallback_api_key || "";
+    els.gateFbModel.value = c.fallback_model || "";
+    const ps = c.personas || {};
+    const pg = ps.gemini || {}, pc = ps.codex || {}, pa = ps.claude || {};
+    els.pgEn.checked = pg.enabled !== false;
+    els.pgName.value = pg.agent_name || "DearSoft Gemini";
+    els.pgMsg.value = pg.welcome_message || "";
+    els.pcEn.checked = pc.enabled !== false;
+    els.pcName.value = pc.agent_name || "DearSoft Codex";
+    els.pcMsg.value = pc.welcome_message || "";
+    els.paEn.checked = pa.enabled !== false;
+    els.paName.value = pa.agent_name || "DearSoft Claude";
+    els.paMsg.value = pa.welcome_message || "";
+    gateLoadedInputs = true;
+  }
+  if (!h) {
+    els.gateDot.className = "dot drift";
+    els.gateStatusText.textContent = "Offline — click Save & Fix All to start";
+    els.gateMeta.textContent = "127.0.0.1:" + (c.port || 8088);
+  } else if (h.active_target === "fallback") {
+    els.gateDot.className = "dot drift";
+    els.gateStatusText.textContent = `Fallback Active -> ${h.fallback_upstream} (${h.fallback_model})`;
+    els.gateMeta.textContent = `Failovers: ${h.failover_count || 0} · Auto-Heals: ${h.heal_count || 0}`;
+  } else {
+    els.gateDot.className = "dot guarded";
+    els.gateStatusText.textContent = `Connected -> ${h.upstream} (${h.default_model})`;
+    els.gateMeta.textContent = `v${h.version || "3.0.0"} · Reqs: ${h.total_requests || 0} · Latency: ${h.last_latency_ms || 0}ms`;
+  }
+}
+function collectGatePayload() {
+  return {
+    upstream_base_url: els.gatePrimUrl.value.trim(),
+    upstream_api_key: els.gatePrimKey.value.trim(),
+    default_model: els.gatePrimModel.value.trim() || "dearsoft-ai",
+    fallback_enabled: els.gateFbEn.checked,
+    fallback_base_url: els.gateFbUrl.value.trim(),
+    fallback_api_key: els.gateFbKey.value.trim(),
+    fallback_model: els.gateFbModel.value.trim() || "qwen3-4b-instruct",
+    personas: {
+      gemini: { enabled: els.pgEn.checked, agent_name: els.pgName.value.trim() || "DearSoft Gemini", welcome_message: els.pgMsg.value.trim() },
+      codex: { enabled: els.pcEn.checked, agent_name: els.pcName.value.trim() || "DearSoft Codex", welcome_message: els.pcMsg.value.trim() },
+      claude: { enabled: els.paEn.checked, agent_name: els.paName.value.trim() || "DearSoft Claude", welcome_message: els.paMsg.value.trim() },
+    },
+  };
+}
+async function refreshGate() {
+  try { renderGate(await window.skillSwitch.gateStatus()); } catch {}
+}
+if (els.gateToggleEdit) {
+  els.gateToggleEdit.addEventListener("click", () => els.gateConfigPanel.classList.toggle("hidden"));
+  els.gateOpenUi.addEventListener("click", () => window.skillSwitch.gateOpenUi());
+  els.gateSaveFix.addEventListener("click", async () => {
+    els.gateResult.textContent = "Saving, syncing Gemini/Codex/Claude & testing…";
+    els.gateResult.className = "gate-result";
+    const res = await window.skillSwitch.gateSaveFix(collectGatePayload());
+    els.gateResult.textContent = res.message || "Done";
+    els.gateResult.className = `gate-result ${res.ok ? "ok" : "bad"}`;
+    await refreshGate();
+  });
+  els.gateTestAll.addEventListener("click", async () => {
+    els.gateResult.textContent = "Testing Gemini, Codex & Claude…";
+    els.gateResult.className = "gate-result";
+    const res = await window.skillSwitch.gateTest("all");
+    els.gateResult.textContent = res.message || "Done";
+    els.gateResult.className = `gate-result ${res.ok ? "ok" : "bad"}`;
+    await refreshGate();
+  });
+  els.gatePresetApi.addEventListener("click", async () => {
+    els.gatePrimUrl.value = "https://api.dearsoft.bd";
+    els.gatePrimKey.value = "sk-ryzen-local";
+    els.gatePrimModel.value = "dearsoft-ai";
+    els.gateSaveFix.click();
+  });
+  els.gatePresetLocal.addEventListener("click", async () => {
+    els.gatePrimUrl.value = "http://127.0.0.1:8082";
+    els.gatePrimKey.value = "sk-ryzen-local";
+    els.gatePrimModel.value = "qwen3-4b-instruct";
+    els.gateSaveFix.click();
+  });
+  refreshGate();
+  setInterval(refreshGate, 5000);
+}
+
 refresh().catch((error) => {
   els.apps.innerHTML = `<p style="color:#fca5a5">Could not read state: ${esc(error.message)}</p>`;
 });

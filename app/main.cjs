@@ -9,6 +9,7 @@ const { importSkill, importFolder } = require("./engine/skill-import.cjs");
 const { detectOnce, defaultRoots, startAutoDetect: startDetectLoop } = require("./engine/auto-detect.cjs");
 const { selfCheck } = require("./engine/self-heal.cjs");
 const { getAutoStartState, setAutoStart } = require("./engine/autostart.cjs");
+const gate = require("./engine/gate.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
@@ -642,6 +643,23 @@ function registerIpc() {
     refreshTrayMenu();
     return results;
   });
+  ipcMain.handle("ss:gateStatus", () => gate.gateStatus());
+  ipcMain.handle("ss:gateSaveFix", async (_e, payload) => {
+    const res = await gate.gateSaveAndFix(payload);
+    pushEvent({ type: "gate_fix", ok: Boolean(res.ok), detail: res.message || "Gate synced", at: new Date().toISOString() });
+    return res;
+  });
+  ipcMain.handle("ss:gateTest", async (_e, kind) => {
+    const res = await gate.gateTest(kind || "all");
+    pushEvent({ type: "gate_test", ok: Boolean(res.ok), detail: (res.message || "").split("\n")[0], at: new Date().toISOString() });
+    return res;
+  });
+  ipcMain.handle("ss:gateOpenUi", async () => {
+    await gate.ensureGateRunning();
+    const st = await gate.gateStatus();
+    shell.openExternal(st.uiUrl);
+    return true;
+  });
   ipcMain.handle("ss:uninstall", () => {
     if (process.platform === "win32") {
       const dir = path.dirname(app.getPath("exe"));
@@ -692,6 +710,7 @@ if (!headlessRun && !app.requestSingleInstanceLock()) {
     }
     if (!process.argv.includes("--hidden")) createWindow();
     createTray();
+    gate.ensureGateRunning().catch(() => {});
     app.on("activate", showWindow);
   });
 }

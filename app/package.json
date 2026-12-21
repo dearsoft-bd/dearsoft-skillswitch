@@ -1,7 +1,7 @@
 {
   "name": "dearsoft-skillswitch",
   "productName": "DearSoft SkillSwitch",
-  "version": "1.7.10",
+  "version": "3.0.0",
   "private": true,
   "description": "Keeps the DearSoft zero-token skills engine first in every AI tool, including VS Code.",
   "author": "DearSoft <support@dearsoft.com.bd>",

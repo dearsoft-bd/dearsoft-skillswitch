@@ -74,6 +74,68 @@
 
     <section class="summary" id="summary"></section>
 
+    <section class="gate-section" id="gateSection">
+      <div class="section-head">
+        <h2>DearSoft-Gate v3 (Local AI &amp; Auto-Fallback)</h2>
+        <span id="gateMeta">Checking 127.0.0.1:8088…</span>
+      </div>
+      <div class="gate-card">
+        <div class="gate-status-row">
+          <div class="gate-badge">
+            <span class="dot grey" id="gateDot"></span>
+            <strong id="gateStatusText">Checking gateway…</strong>
+          </div>
+          <div class="gate-actions">
+            <button id="gateSaveFix" class="primary small">Save &amp; Fix All</button>
+            <button id="gateTestAll" class="small">Test All (3 CLIs)</button>
+            <button id="gatePresetApi" class="ghost small">Preset: DearSoft API</button>
+            <button id="gatePresetLocal" class="ghost small">Preset: Local 8082</button>
+            <button id="gateToggleEdit" class="ghost small">Edit URLs &amp; Personas</button>
+            <button id="gateOpenUi" class="ghost small">Web UI</button>
+          </div>
+        </div>
+        <div id="gateConfigPanel" class="gate-grid hidden">
+          <div class="gate-box">
+            <h4>Primary API</h4>
+            <input id="gatePrimUrl" type="text" placeholder="https://api.dearsoft.bd" />
+            <div class="gate-row2">
+              <input id="gatePrimKey" type="text" placeholder="sk-ryzen-local" />
+              <input id="gatePrimModel" type="text" placeholder="dearsoft-ai" />
+            </div>
+          </div>
+          <div class="gate-box">
+            <h4>Auto-Fallback API <label class="gate-chk"><input id="gateFbEn" type="checkbox" /> Enabled</label></h4>
+            <input id="gateFbUrl" type="text" placeholder="http://127.0.0.1:8082" />
+            <div class="gate-row2">
+              <input id="gateFbKey" type="text" placeholder="sk-ryzen-local" />
+              <input id="gateFbModel" type="text" placeholder="qwen3-4b-instruct" />
+            </div>
+          </div>
+          <div class="gate-box gate-span2">
+            <h4>Individual Custom Agent / Provider Name &amp; Welcome Message</h4>
+            <div class="gate-personas">
+              <div class="gate-persona">
+                <label class="gate-chk"><input id="pgEn" type="checkbox" /> Gemini</label>
+                <input id="pgName" type="text" placeholder="DearSoft Gemini" />
+                <input id="pgMsg" type="text" placeholder="Welcome message..." />
+              </div>
+              <div class="gate-persona">
+                <label class="gate-chk"><input id="pcEn" type="checkbox" /> Codex</label>
+                <input id="pcName" type="text" placeholder="DearSoft Codex" />
+                <input id="pcMsg" type="text" placeholder="Welcome message..." />
+              </div>
+              <div class="gate-persona">
+                <label class="gate-chk"><input id="paEn" type="checkbox" /> Claude</label>
+                <input id="paName" type="text" placeholder="DearSoft Claude" />
+                <input id="paMsg" type="text" placeholder="Welcome message..." />
+              </div>
+            </div>
+          </div>
+        </div>
+        <pre class="gate-result" id="gateResult">Ready — DearSoft-Gate keeps Gemini, Codex &amp; Claude synced without token limits.</pre>
+      </div>
+    </section>
+
     <section class="permissions hidden" id="permissions">
       <h2>Token permission requests</h2>
       <div id="permissionList"></div>

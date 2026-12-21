@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld("skillSwitch", {
   testProvider: (id, key) => ipcRenderer.invoke("ss:testProvider", id, key),
   openProvider: (id) => ipcRenderer.invoke("ss:openProvider", id),
   restoreAll: () => ipcRenderer.invoke("ss:restoreAll"),
+  gateStatus: () => ipcRenderer.invoke("ss:gateStatus"),
+  gateSaveFix: (payload) => ipcRenderer.invoke("ss:gateSaveFix", payload),
+  gateTest: (kind) => ipcRenderer.invoke("ss:gateTest", kind),
+  gateOpenUi: () => ipcRenderer.invoke("ss:gateOpenUi"),
   uninstall: () => ipcRenderer.invoke("ss:uninstall"),
   onPermission: (cb) => {
     const listener = (_e, payload) => cb(payload);

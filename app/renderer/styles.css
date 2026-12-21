@@ -268,6 +268,41 @@ button.small { padding: 5px 12px; font-size: 12px; }
 .danger p { margin: 3px 0 0; font-size: 12px; color: #c3a0a8; }
 .danger-actions { display: flex; gap: 8px; }
 .danger-btn { border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
+
+.gate-section { margin: 12px 24px 0; }
+.gate-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+}
+.gate-status-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gate-badge { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.gate-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.gate-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gate-box {
+  background: rgba(8, 13, 28, 0.55); border: 1px solid rgba(34, 48, 89, 0.8);
+  border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.gate-box h4 { margin: 0 0 2px; font-size: 12px; color: #bcd0ff; display: flex; justify-content: space-between; align-items: center; }
+.gate-box input[type="text"] {
+  width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid var(--border); background: #0b1224; color: var(--text); font: inherit; font-size: 12px;
+}
+.gate-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.gate-span2 { grid-column: 1 / -1; }
+.gate-personas { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.gate-persona { display: grid; grid-template-columns: 95px 180px 1fr; gap: 6px; align-items: center; }
+.gate-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); font-weight: 500; }
+.gate-result {
+  margin: 0; padding: 8px 10px; border-radius: 8px; background: #0b1224;
+  border: 1px solid rgba(34, 48, 89, 0.6); font-size: 11px; color: var(--muted);
+  white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace;
+}
+.gate-result.ok { color: #a7f3d0; }
+.gate-result.bad { color: #fecaca; }
+@media (max-width: 860px) {
+  .gate-grid { grid-template-columns: 1fr; }
+  .gate-persona { grid-template-columns: 1fr; }
+}
 .danger-btn:hover { background: rgba(248, 113, 113, 0.15); }
 
 .github { margin: 0 24px 18px; }
